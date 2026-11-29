@@ -491,13 +491,20 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         </div>
         <p class="pal-label">Koordinaten</p>
         <div class="seg seg-paar" role="group" aria-label="Koordinaten">
-          <button type="button" class="seg-btn is-on" data-ex-ziel="utm">UTM32</button>
-          <button type="button" class="seg-btn" data-ex-ziel="3">DB_REF GK3</button>
-          <button type="button" class="seg-btn" data-ex-ziel="4">DB_REF GK4</button>
+          <button type="button" class="seg-btn is-on" data-ex-system="utm">UTM32</button>
+          <button type="button" class="seg-btn" data-ex-system="dbref">DB_REF</button>
+          <button type="button" class="seg-btn" data-ex-system="dhdn" title="DHDN über das BeTA2007-Gitter der AdV — für alte Gauß-Krüger-Pläne">DHDN</button>
+        </div>
+        <div class="seg seg-paar lz-ex-streifen" role="group" aria-label="Gauß-Krüger-Streifen" hidden>
+          <button type="button" class="seg-btn" data-ex-streifen="3">GK3 (9° O)</button>
+          <button type="button" class="seg-btn" data-ex-streifen="4">GK4 (12° O)</button>
         </div>
         <p class="pal-label">Gebäude</p>
         <button type="button" class="seg-btn lz-klasse lz-ex-geb" aria-pressed="false">
           <span class="lz-feld" style="background:#e4e7ec"></span><span class="lz-name">LoD2 als DXF dazu</span><small>aus</small></button>
+        <p class="pal-label">Luftbild</p>
+        <button type="button" class="seg-btn lz-klasse lz-ex-bild" aria-pressed="false" title="DOP20 auf den Ausschnitt geschnitten, mit Worldfile und .prj — in Civil mit MAPIINSERT">
+          <span class="lz-feld" style="background:#7d8a6a"></span><span class="lz-name">DOP20 als Bild dazu</span><small>aus</small></button>
         <p class="bb-sub lz-ex-umfang"></p>
         <div class="lz-ex-lauf" hidden><div class="laser-lade"><div class="laser-lade-balken"></div></div><p class="bb-note plain lz-ex-stand"></p></div>
         <div class="bb-actions knapp"><button type="button" class="maps lz-ex-los">Herunterladen</button></div>
@@ -2527,21 +2534,21 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * Ril 883.9010, Höhen bleiben DHHN2016 (= DB_REF2016). Jede Datei kommt einzeln
    * als Download, sobald sie fertig ist. */
   // boden: 0 alle, 1 nur Boden, 2 Boden und Rest getrennt (zwei LAS)
-  const ex = { umfang: 'ausschnitt', boden: info.nurBoden ? 1 : 0, farbe: false, ziel: 'utm', geb: false, laeuft: false };
+  const ex = { umfang: 'ausschnitt', boden: info.nurBoden ? 1 : 0, farbe: false, system: 'utm', streifen: '4', geb: false, bild: false, laeuft: false };
   {
     // Vorwahl des Streifens nach der Lage: Grenze bei 10,5° O, grob aus dem UTM-Rechtswert
     const breite = d.mitte[1] / 111132 * Math.PI / 180;
     const laenge = 9 + (d.mitte[0] - 500000) / (111320 * Math.cos(breite));
     ex.vorschlag = laenge < 10.5 ? '3' : '4';
+    ex.streifen = ex.vorschlag;
   }
   const exSek = $('[data-bereich="export"]');
   const exKacheln = d.kacheln || [];
   const MB = b => b >= 1e9 ? `${zahl(b / 1e9, 1)} GB` : `${Math.max(1, Math.round(b / 1e6)).toLocaleString('de-DE')} MB`;
-  const ZIEL_NAME = { utm: 'UTM32', 3: 'DB_REF GK3', 4: 'DB_REF GK4' };
   // Anteil der Bodenpunkte, aus der Ansicht geschätzt (war die schon „Nur Boden“, gut die Hälfte)
   const bodenAnteil = info.nurBoden ? 0.55
     : d.klassen.reduce((s, [k, a]) => s + (BODEN.has(k) ? a : 0), 0) / Math.max(1, d.klassen.reduce((s, [, a]) => s + a, 0));
-  const exOriginal = () => ex.umfang === 'kacheln' && !ex.boden && !ex.farbe && ex.ziel === 'utm';
+  const exOriginal = () => ex.umfang === 'kacheln' && !ex.boden && !ex.farbe && ex.system === 'utm';
   function exUmfangZeigen() {
     const neuFormat = exKacheln.some(k => k.format >= 6);
     const L = ex.farbe || exKacheln.some(k => [2, 3, 5, 7, 8, 10].includes(k.format)) ? (neuFormat ? 36 : 34) : (neuFormat ? 30 : 28);
@@ -2563,9 +2570,11 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       if (ex.boden === 1) punkte *= bodenAnteil;
       text = `${ex.boden === 2 ? '2 × ' : ''}LAS${ex.umfang === 'kacheln' && exKacheln.length > 1 ? ` aus ${exKacheln.length} Kacheln` : ''} · etwa ${zahl(punkte / 1e6, 1)} Mio. Punkte · etwa ${MB(punkte * L)}`;
     }
-    $('.lz-ex-umfang').textContent = text + (ex.geb ? ' · dazu DXF' : '');
+    $('.lz-ex-umfang').textContent = text + (ex.geb ? ' · dazu DXF' : '') + (ex.bild ? ' · dazu DOP20' : '');
     $('.lz-ex-hinweis').textContent = [
-      ex.ziel !== 'utm' && 'DB_REF nach Ril 883.9010 (7 Parameter, Gauß-Krüger 3°). Höhen bleiben DHHN2016 = DB_REF2016.',
+      ex.system === 'dbref' && 'DB_REF nach Ril 883.9010 (7 Parameter, Gauß-Krüger 3°). Höhen bleiben DHHN2016 = DB_REF2016.',
+      ex.system === 'dhdn' && 'DHDN über das BeTA2007-Gitter der AdV, auf etwa 1–2 dm. Alte Bahnpläne können lokal mehr abweichen. Höhen bleiben DHHN2016.',
+      ex.bild && 'DOP20 auf den Ausschnitt geschnitten, 20 cm, mit Worldfile (.jgw/.pgw) und .prj; außerhalb des Umrisses durchsichtig (PNG).',
       ex.farbe && 'Farbe aus dem DOP20 (20 cm): kein True-Ortho, Wände tragen die Farbe von Dach oder Boden.',
       !exOriginal() && 'LAS ohne Kompression — eine ganze Kachel kann über 1 GB groß werden.'
     ].filter(Boolean).join(' ');
@@ -2574,7 +2583,13 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     exSek.querySelectorAll('[data-ex-umfang]').forEach(b => b.classList.toggle('is-on', b.dataset.exUmfang === ex.umfang));
     exSek.querySelectorAll('[data-ex-boden]').forEach(b => b.classList.toggle('is-on', Number(b.dataset.exBoden) === ex.boden));
     exSek.querySelectorAll('[data-ex-farbe]').forEach(b => b.classList.toggle('is-on', (b.dataset.exFarbe === '1') === ex.farbe));
-    exSek.querySelectorAll('[data-ex-ziel]').forEach(b => b.classList.toggle('is-on', b.dataset.exZiel === ex.ziel));
+    exSek.querySelectorAll('[data-ex-system]').forEach(b => b.classList.toggle('is-on', b.dataset.exSystem === ex.system));
+    exSek.querySelectorAll('[data-ex-streifen]').forEach(b => b.classList.toggle('is-on', b.dataset.exStreifen === ex.streifen));
+    $('.lz-ex-streifen').hidden = ex.system === 'utm';
+    const bk = $('.lz-ex-bild');
+    bk.classList.toggle('is-on', ex.bild);
+    bk.setAttribute('aria-pressed', String(ex.bild));
+    bk.querySelector('small').textContent = ex.bild ? 'an' : 'aus';
     const gk = $('.lz-ex-geb');
     gk.classList.toggle('is-on', ex.geb);
     gk.setAttribute('aria-pressed', String(ex.geb));
@@ -2587,10 +2602,12 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   exSek.querySelectorAll('[data-ex-umfang]').forEach(b => b.addEventListener('click', () => { ex.umfang = b.dataset.exUmfang; exWahlZeigen(); }));
   exSek.querySelectorAll('[data-ex-boden]').forEach(b => b.addEventListener('click', () => { ex.boden = Number(b.dataset.exBoden); exWahlZeigen(); }));
   exSek.querySelectorAll('[data-ex-farbe]').forEach(b => b.addEventListener('click', () => { ex.farbe = b.dataset.exFarbe === '1'; exWahlZeigen(); }));
-  exSek.querySelectorAll('[data-ex-ziel]').forEach(b => b.addEventListener('click', () => { ex.ziel = b.dataset.exZiel; exWahlZeigen(); }));
+  exSek.querySelectorAll('[data-ex-system]').forEach(b => b.addEventListener('click', () => { ex.system = b.dataset.exSystem; exWahlZeigen(); }));
+  exSek.querySelectorAll('[data-ex-streifen]').forEach(b => b.addEventListener('click', () => { ex.streifen = b.dataset.exStreifen; exWahlZeigen(); }));
   $('.lz-ex-geb').addEventListener('click', () => { ex.geb = !ex.geb; exWahlZeigen(); });
+  $('.lz-ex-bild').addEventListener('click', () => { ex.bild = !ex.bild; exWahlZeigen(); });
   // GK-Knöpfe: der zur Lage passende Streifen zuerst genannt ist nicht nötig, aber angedeutet
-  exSek.querySelector(`[data-ex-ziel="${ex.vorschlag}"]`).title = 'Passt zur Lage des Ausschnitts';
+  exSek.querySelector(`[data-ex-streifen="${ex.vorschlag}"]`).title = 'Passt zur Lage des Ausschnitts';
 
   /** Die Stücke des DOP20 für eine Fläche, 20 cm je Bildpunkt, in Stücken zu 2500. */
   function luftbildTeile(e0, n0, e1, n1) {
@@ -2631,12 +2648,12 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     ex.abbrechen = false;
     exLaeuft(true);
     exStand('Vorbereiten …', null);
-    const einzeln = ex.umfang === 'kacheln', ziel = ex.ziel === 'utm' ? 'utm' : Number(ex.ziel);
+    const einzeln = ex.umfang === 'kacheln', ziel = ex.system === 'utm' ? 'utm' : ex.system === 'dbref' ? Number(ex.streifen) : 'd' + ex.streifen;
     const b = info.bereich;
     const name = einzeln ? `laser_${info.kacheln.map(k => k.kachel).join('_')}` : `laser_${Math.round(b.e0)}_${Math.round(b.n0)}_${Math.round(b.e1 - b.e0)}m`;
-    const zusatz = (ziel === 'utm' ? '_utm32' : `_dbref_gk${ziel}`) + (ex.farbe ? '_rgb' : '') + (ex.boden === 1 ? '_boden' : '');
+    const zusatz = (ziel === 'utm' ? '_utm32' : `_${ex.system}_gk${ex.streifen}`) + (ex.farbe ? '_rgb' : '') + (ex.boden === 1 ? '_boden' : '');
     let luftbild = null;
-    if (ex.farbe) luftbild = einzeln ? Object.fromEntries(info.kacheln.map(k => { const f = kachelFlaeche(k.kachel); return [k.kachel, luftbildTeile(f.e0, f.n0, f.e1, f.n1)]; }))
+    if (ex.farbe || ex.bild) luftbild = einzeln ? Object.fromEntries(info.kacheln.map(k => { const f = kachelFlaeche(k.kachel); return [k.kachel, luftbildTeile(f.e0, f.n0, f.e1, f.n1)]; }))
       : luftbildTeile(b.e0, b.n0, b.e1, b.n1);
     let gebaeude = null;
     if (ex.geb) {
@@ -2657,7 +2674,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       if (!laeuft || ex.abbrechen) return exLaeuft(false);
     }
     let dateien = 0;
-    info.exportieren({ kacheln: info.kacheln, bereich: b, einzeln, nurBoden: ex.boden === 1, getrennt: ex.boden === 2, ziel, luftbild, gebaeude, name, zusatz }, m => {
+    info.exportieren({ kacheln: info.kacheln, bereich: b, einzeln, nurBoden: ex.boden === 1, getrennt: ex.boden === 2, ziel, luftbild, farbe: ex.farbe, bildDazu: ex.bild, gebaeude, name, zusatz }, m => {
       if (!laeuft) return;
       const von = m.von > 1 ? ` (Kachel ${m.nr + 1} von ${m.von})` : '';
       if (m.art === 'laden') exStand(`Laden${von} … ${MB(m.geladen)}${m.gesamt ? ` von ${MB(m.gesamt)}` : ''}`, m.gesamt ? (m.nr + m.geladen / m.gesamt) / m.von : null);

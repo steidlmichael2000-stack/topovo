@@ -87,4 +87,16 @@ for (const [lat, lon, r, h] of BETA_REF) {
 }
 const ok4 = beta < 0.002;
 console.log(`${ok4 ? 'ok    ' : 'FEHLER'}  DHDN über BeTA2007 gegen PROJ: größte Abweichung ${(beta * 1000).toFixed(1)} mm an ${BETA_REF.length} Punkten`);
-process.exit(ok && ok2 && ok3 && ok4 ? 0 : 1);
+/* Export UTM32 → DHDN über BeTA2007 (dhdnPunkt in laser-werk.js, 28.11.2026): dieselben PROJ-Werte rückwärts.
+ * Das Gitter wird rückwärts gesucht — das muss auf die Werte von PROJ führen, nicht nur zurück auf sich selbst. */
+const W = new Function(wStueck + '; return { dhdnPunkt, tmHin, ELL_GRS80, setzen: g => { betaGitter = g; } };')();
+W.setzen(gitter);
+let hin = 0;
+for (const [lat, lon, r, h] of BETA_REF) {
+  const [e, n] = W.tmHin(lat, lon, W.ELL_GRS80, 9, 0.9996, 500000);
+  const [rr, hh] = W.dhdnPunkt(e, n, 400, Math.floor(r / 1e6));
+  hin = Math.max(hin, Math.hypot(rr - r, hh - h));
+}
+const ok5 = hin < 0.002;
+console.log(`${ok5 ? 'ok    ' : 'FEHLER'}  Export UTM32 → DHDN (BeTA2007) gegen PROJ: größte Abweichung ${(hin * 1000).toFixed(1)} mm an ${BETA_REF.length} Punkten`);
+process.exit(ok && ok2 && ok3 && ok4 && ok5 ? 0 : 1);

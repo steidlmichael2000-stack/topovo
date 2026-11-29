@@ -2341,7 +2341,9 @@ body { font-variant-numeric: tabular-nums; }
 .lz-klasse .lz-name { flex: 1 0 auto; font-size: .78rem; line-height: 1.2; }
 .lz-klasse small { margin-left: auto; font-size: .66rem; opacity: .7; font-variant-numeric: tabular-nums; }
 /* Gebäude: ein Schalter über die ganze Breite, wie die Klassen gebaut */
-.lz-geb, .lz-ex-geb { width: 100%; }
+.lz-geb, .lz-ex-geb, .lz-ex-bild { width: 100%; }
+/* Streifen GK3/GK4 unter den Systemen: derselbe Abstand wie zwischen den Knöpfen einer Reihe */
+.lz-ex-streifen { margin-top: 7px; }
 .lz-aufl .lz-geb { grid-column: 1 / -1; }
 .lz-aufl .lz-geb-dach { grid-column: 1 / -1; margin: -2px 0 2px; }
 .lz-aufl .lz-str-breite { grid-column: 1 / -1; margin: 0 2px 2px; }
