@@ -6862,7 +6862,8 @@ function kmlListe() {
     if (!a) return;
     if (!a.sichtbar) { kmlZeigen(a, true); kmlKopfMerken(a); kmlListe(); }
     if (!a.grenzen) { toast('Zu dieser Datei ist keine Lage bekannt.'); return; }
-    closeSheet();
+    // Ab 1010 px bleibt die Leiste offen — closeSheet() sprang dort auf Suche oder ein offenes Werkzeug
+    if (!SEITENLEISTE.matches) closeSheet();
     kartePassen(a.grenzen, { padding: [30, 30], maxZoom: 17 });
   }));
 
@@ -8651,6 +8652,16 @@ function laserKreisRadius(u) {
  * laser-werk.js jede gleich nach dem Download aus und gibt sie frei (STROM_AB) — 9 = 3 × 3,
  * so gewünscht, auch wenn die Ansicht dann stark ausdünnt (2 Mio. Punkte). */
 const LASER_KACHELN_MAX = 9;
+/* Die Ansicht rechnet mit einem Quadrat um alle Kacheln. Zwei weit auseinander
+ * angetippte Kacheln ergaben 27 × 27 km und legten das Tablet lahm (30.11.2026) —
+ * angesehen wird darum nur, was in ein Feld von 3 × 3 km passt (wie die 9 Kacheln). */
+const LASER_SPANNE_MAX = 3;
+/** Liegen die Kacheln zu weit auseinander für eine gemeinsame 3D-Ansicht? */
+function laserZuWeit(ks) {
+  if (ks.length < 2) return false;
+  const es = ks.map(k => Number(k.split('_')[0])), ns = ks.map(k => Number(k.split('_')[1]));
+  return Math.max(...es) - Math.min(...es) >= LASER_SPANNE_MAX || Math.max(...ns) - Math.min(...ns) >= LASER_SPANNE_MAX;
+}
 /* Zum Speichern auf dem Gerät gilt die Grenze nicht (11.11.2026): dort geht eine
  * Kachel nach der anderen in eine Datei. Mehr als ein paar hundert wären am Handy
  * ohnehin zu viel (je Kachel 40–250 MB, im Gebirge bis 1,9 GB). */
@@ -9115,7 +9126,10 @@ function laserKml(e0, n0, e1, n1) {
       // Farbe und Symbol wie auf der Karte (19.11.2026 gewünscht; vorher Kugel in der Dateifarbe)
       const stil = ob.art === 'p' ? kmlPunktStil(a, ob, autoKarte)
         : { farbe: a.farbeFest ? grund : ((ob.stil && ob.stil.color) || grund), form: null };
-      raus.push({ art: ob.art === 'p' ? 'p' : 'l', name: kmlLabelText(a, ob), farbe: stil.farbe, form: stil.form, hoehe: ob.hoehe, datei, band: !!a.gpx && ob.art === 'l',
+      // gruppe: Text für die Legende im PDF des Laserviewers — bei „automatisch“ Merkmal und Wert, sonst die Datei
+      const gruppe = ob.art === 'p' && a.symbol === 'auto' && a.autoFeld && kmlWert(ob, a.autoFeld) != null
+        ? `${a.autoFeld}: ${kmlWert(ob, a.autoFeld)}` : a.name;
+      raus.push({ art: ob.art === 'p' ? 'p' : 'l', name: kmlLabelText(a, ob), farbe: stil.farbe, form: stil.form, hoehe: ob.hoehe, datei, gruppe, band: !!a.gpx && ob.art === 'l',
         aufschlag: mitHoehe ? dbrefEllAufschlag(...ob.koord) : null,
         pts: (ob.art === 'p' ? [ob.koord] : linie).map(([la, lo]) => utm32Hin(la, lo)) });
     }
@@ -9462,7 +9476,7 @@ async function laserLaden(auswahl = null) {
   if (!laserHatWahl() || laserLaedt) return;
   const namen = (auswahl ? laserUmrissKacheln(auswahl.umriss).filter(k => laserKacheln().includes(k)) : laserKacheln())
     .filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k));
-  if (!namen.length || namen.length > LASER_KACHELN_MAX) return;
+  if (!namen.length || namen.length > LASER_KACHELN_MAX || laserZuWeit(namen)) return;
   // Alle Kacheln aus einem Land (Bayern und NRW grenzen nicht aneinander; nur bei „Kacheln“ ließe sich mischen)
   const landKey = laserLandVon(namen[0]) || 'by', land = LASER_LAENDER[landKey];
   if (namen.some(k => (laserLandVon(k) || 'by') !== landKey)) {
@@ -9619,6 +9633,7 @@ function laserKosten() {
   if (ks.length === fehlt) return 'Für diese Stelle gibt es keine Laserkachel.';
   // Die Grenze fürs Ansehen steht nur da, wo sie greift — statt einer eigenen Hinweiszeile
   if (ks.length - fehlt > LASER_KACHELN_MAX) teile.push(`3D höchstens ${LASER_KACHELN_MAX}`);
+  else if (laserZuWeit(ks.filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k)))) teile.push(`3D nur zusammen in ${LASER_SPANNE_MAX} × ${LASER_SPANNE_MAX} km`);
   if (!offen.length) teile.push(geraet === ks.length - fehlt ? 'alle auf dem Gerät' : geraet ? 'alle im Speicher oder auf dem Gerät' : 'alle im Speicher');
   else if (offen.some(k => laserGroessen.get(k) == null)) teile.push('Größe wird geprüft …');
   else {
@@ -9967,7 +9982,7 @@ function laserLeiste() {
   const { anteil, text: stufe } = L_ ? laserStand(L_) : { anteil: 0, text: '' };
   const ks = wahl ? laserKacheln() : [];
   const keine = !wahl || ks.every(k => laserGroessen.get(k) === 0 && !laserGeraet.has(k));
-  const zuViele = ks.length > LASER_KACHELN_MAX;
+  const zuViele = ks.length > LASER_KACHELN_MAX || laserZuWeit(ks.filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k)));
   // Speichern: was noch nicht auf dem Gerät liegt und es geben kann
   const zuSpeichern = ks.filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0);
   const aus = L_ ? ' disabled' : '';

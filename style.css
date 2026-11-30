@@ -2777,3 +2777,13 @@ body { font-variant-numeric: tabular-nums; }
   }
   .sheet { max-height: calc(100dvh - 54px - 6px - 30px - 12px - var(--sa-unten)); }
 }
+
+/* Handy (30.11.2026 gewünscht): Die Suchpille etwas flacher und ein Stück höher — von der Karte
+ * bleibt mehr frei. Rund 8 px niedriger, 6 px näher an der Statusleiste. */
+@media (max-width: 1009px) {
+  .search { padding-block: 3px; }
+  #q { padding-block: 9px; }
+}
+@media (max-width: 1009px) and (orientation: portrait) {
+  .bar-top { margin-top: calc(4px + var(--sa-oben)); }
+}
