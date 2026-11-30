@@ -2194,7 +2194,9 @@ const LAND_URHEBER = {
   hb: `Landesamt GeoInformation Bremen (${CC_BY})`,
   hh: `FHH, LGV (${DL_BY})`,
   // Tschechien (20.11.2026): der ČÚZK gibt seine offenen Daten unter CC BY 4.0
-  cz: `<a href="https://www.cuzk.gov.cz/">ČÚZK</a> (${CC_BY})`
+  cz: `<a href="https://www.cuzk.gov.cz/">ČÚZK</a> (${CC_BY})`,
+  // Österreich (30.11.2026): Orthofoto von basemap.at, Nennung „basemap.at“ unter CC BY 4.0
+  at: `<a href="https://basemap.at/">basemap.at</a> (${CC_BY})`
 };
 /* bearbeitet: an Landesgrenzen setzt die App die Bilder je Bildpunkt aus
  * mehreren Diensten zusammen (dopMaske) — dann ist es eine Bearbeitung. */
@@ -3061,7 +3063,13 @@ const LAND_WMS = {
     hh: 'https://geodienste.hamburg.de/wms_dop_zeitreihe_unbelaubt' + LAND_WMS_TEIL + 'dop_zeitreihe_unbelaubt',
     /* Tschechien: Ortofoto ČR des ČÚZK (12,5–25 cm), CORS für jede Herkunft, zeichnet
      * in jedem Maßstab (gemessen 20.11.2026 bis Zoomstufe 5), außerhalb weiß. */
-    cz: 'https://ags.cuzk.gov.cz/arcgis1/services/ORTOFOTO/MapServer/WMSServer' + LAND_WMS_TEIL + '0'
+    cz: 'https://ags.cuzk.gov.cz/arcgis1/services/ORTOFOTO/MapServer/WMSServer' + LAND_WMS_TEIL + '0',
+    /* Österreich: Orthofoto von basemap.at (Länder und Stadt Wien, 30 cm), kein WMS,
+     * sondern Kacheln in Web-Mercator — Reihenfolge z/y/x. CORS für jede Herkunft,
+     * bis Zoomstufe 19 (wie BVV_NATIV.dop), außerhalb Österreichs 404 (gemessen
+     * 30.11.2026); dopBild nimmt das als leere Kachel. An der Grenze reicht das Bild
+     * etwas nach Bayern hinein, die Maske aus laender-grenzen.json schneidet. */
+    at: 'https://mapsneu.wien.gv.at/basemap/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg'
   },
   relief: {
     by: 'https://geoservices.bayern.de/od/wms/dgm/v1/relief' + LAND_WMS_TEIL + 'by_relief_schraeglicht',
@@ -3125,6 +3133,7 @@ async function dopWahl(art, z, x, y) {
   let drin = null;
   const nah = [], umfeld = [];
   for (const land of Object.keys(LAND_WMS[art])) {
+    if (!grenzen[land]) continue;   // Grenzdatei älter als die App (Cache): Land fehlt nur, statt alles leer
     const { ringe, bb: b } = grenzen[land];
     if (e < b[0] - weit || e > b[2] + weit || n < b[1] - weit || n > b[3] + weit) continue;
     let innen = false, abstand = Infinity;
@@ -3183,10 +3192,15 @@ async function dopLandPixel(art, land, z, x, y, signal) {
   return g.getImageData(0, 0, 256, 256);
 }
 
+/** Kacheldienst ({z}/{x}/{y}) statt WMS: immer 256 px, kein Maßstab. */
+const dopXyz = dienst => dienst.includes('{z}');
+
 function dopUrl(art, land, z, x, y) {
+  const dienst = LAND_WMS[art][land];
+  if (dopXyz(dienst)) return dienst.replace('{z}', z).replace('{x}', x).replace('{y}', y);
   const R = 20037508.342789244, s = 2 * R / 2 ** z, px = dopGroesse(land, z, y);
   const bbox = [x * s - R, R - (y + 1) * s, (x + 1) * s - R, R - y * s].map(v => v.toFixed(3)).join(',');
-  const dienst = LAND_WMS[art][land], format = dienst.includes('&FORMAT=') ? '' : '&FORMAT=image/jpeg';
+  const format = dienst.includes('&FORMAT=') ? '' : '&FORMAT=image/jpeg';
   return `${dienst}&WIDTH=${px}&HEIGHT=${px}${format}&BBOX=${bbox}`;
 }
 
@@ -3221,11 +3235,24 @@ async function dopBild(url, signal) {
       await new Promise(fertig => setTimeout(fertig, versuch === 1 ? 500 : 1500));
       continue;
     }
+    // Kacheldienste (basemap.at) melden „hier nichts“ mit 404: weiß wie die WMS außerhalb
+    if (r.status === 404 && !url.includes('REQUEST=GetMap')) return dopWeissHolen();
     if (!r.ok) throw new Error(`Luftbild/Relief: HTTP ${r.status}`);
     if (/^image\//.test(r.headers.get('content-type') || '')) return r.blob();
     if (versuch >= DOP_VERSUCHE) throw new Error('Luftbild/Relief: Dienst meldet einen Fehler');
     await new Promise(fertig => setTimeout(fertig, 250 * versuch));
   }
+}
+
+let dopWeiss = null;
+function dopWeissHolen() {
+  if (!dopWeiss) {
+    const c = new OffscreenCanvas(256, 256), g = c.getContext('2d');
+    g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
+    dopWeiss = c.convertToBlob({ type: 'image/jpeg' });
+    dopWeiss.catch(() => { dopWeiss = null; });
+  }
+  return dopWeiss;
 }
 
 /** Ein Bild schon beim Entpacken verkleinert: Ein JPEG mit 4096 Bildpunkten
@@ -3288,10 +3315,13 @@ async function dopQuelleErneuern() {
     if (!grenzen) return;
     const b = map.getBounds(), s = b.getSouth(), w = b.getWest(), n = b.getNorth(), o = b.getEast();
     const laender = Object.keys(LAND_WMS.dop).filter(l => {
+      if (!grenzen[l]) return false;
       const gb = grenzen[l].gb;
       return gb[0] <= n && gb[2] >= s && gb[1] <= o && gb[3] >= w;
     });
-    if (laender.length) neu = landQuelle('DOP20', laender, laender.length > 1);
+    // Tschechien (12,5–25 cm) und Österreich (30 cm) sind kein DOP20
+    const was = laender.some(l => l === 'cz' || l === 'at') ? 'Luftbild' : 'DOP20';
+    if (laender.length) neu = landQuelle(was, laender, laender.length > 1);
   }
   if (neu === dopQuelleZuletzt) return;
   if (dopQuelleZuletzt) map.attributionControl.removeAttribution(dopQuelleZuletzt);

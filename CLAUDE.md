@@ -159,6 +159,17 @@ zeichnet in jedem Maßstab), `LAND_WMS.relief.cz` (Schummerung DMR 5G), Parzelle
 - Offen: Laserpunkte (DMR 5G/DMP 1G als LAZ in ZIP unter `openzu.cuzk.gov.cz/opendata/…/epsg-5514/`,
   kein CORS, nur S-JTSK/Krovak), Festpunkte (KN-WMS hat Ebenen `bp…`).
 
+## Österreich (`at`, 30.11.2026): nur Luftbild
+
+18. „Land“: `LAND_WMS.dop.at` ist kein WMS, sondern das Orthofoto von basemap.at als Kacheln
+(`…/bmaporthofoto30cm/normal/google3857/{z}/{y}/{x}.jpeg`, **y vor x**, CORS *, bis Zoomstufe 19, CC BY 4.0
+„basemap.at“). `dopUrl` setzt bei `{z}` nur ein (`dopXyz`), `dopBild` nimmt ein 404 eines Kacheldienstes als
+weiße Kachel (außerhalb Österreichs gibt basemap.at 404). Das Bild reicht über die Grenze nach Bayern — die
+Maske schneidet. Grenze aus OSM (Relation 16239, über polygons.openstreetmap.fr) in `laender-grenzen-bauen.mjs`.
+`dopWahl`/`dopQuelleErneuern` überspringen Länder, die in einer (alten, zwischengespeicherten) Grenzdatei fehlen.
+Quellenangabe heißt „Luftbild“ statt „DOP20“, sobald CZ oder AT im Bild ist. Noch nicht: Relief
+(`bmapgelaende`), Profil/Höhe (Länder-DGM 1 m nur als Download), Kataster.
+
 ## Webcams im Wetterbereich (`webcams…`, 20.11.2026)
 
 Kameras von Windy.com (API v3, kostenloser Zugang) unter den Wetterwerten, geholt mit `wetterHolen` an derselben
