@@ -6,7 +6,7 @@
  * Text, Weiter und Zurück. Am Rechner gehen auch die Pfeiltasten; Escape beendet.
  *
  * Dieselbe Ebene erklärt auch einzelne Werkzeuge: Das ? oben rechts in den Leisten
- * von Profil, Profilmappe, Polygon, Abstand und Abstecken (hilfeKnopf in app.js)
+ * von Profil, Profilmappe, Polygon, Abstand, Abstecken, Route und Laserpunkte (hilfeKnopf in app.js)
  * startet eine kurze Tour aus HILFE, die nur diese Leiste Knopf für Knopf
  * durchgeht. Sie räumt vorher nichts weg und führt nichts vor — sie erklärt, was
  * gerade dasteht; Schritte, deren Element fehlt, fallen heraus.
@@ -167,8 +167,8 @@ const TOUR_SCHRITTE = [
   },
   {
     titel: 'Genauer erklärt',
-    text: 'Dieses ? steht oben in jeder Werkzeugleiste — bei Profil, Profilmappe, Polygon, Abstand und ' +
-      'Abstecken. Es geht die Leiste Knopf für Knopf durch, genau so wie diese Tour.',
+    text: 'Dieses ? steht oben in jeder Werkzeugleiste — bei Profil, Profilmappe, Polygon, Abstand, ' +
+      'Abstecken, Route und Laserpunkten. Es geht die Leiste Knopf für Knopf durch, genau so wie diese Tour.',
     ziel: () => tourSichtbar('#bottom [data-hilfe]'),
     mitProfil: true,
     nachher: () => { if (profModus) profEnde(); }
@@ -178,9 +178,10 @@ const TOUR_SCHRITTE = [
     get text() {
       return (SEITENLEISTE.matches ? '„Laser“ in der Spalte links ' : 'Dieser Knopf ') +
         'zeigt die Punktwolke der Befliegung: Boden, Bewuchs, Gebäude, Leitungen. Auf der Karte erscheint ' +
-        'das Raster der Kacheln zu 1 × 1 km; ein Tipp setzt den Ausschnitt, der Rahmen lässt sich ziehen, ' +
-        '„Nur Boden“ lässt alles darüber weg. Im 3D-Bild drehen, einfärben und messen — Distanz, ' +
-        'Fläche, Höhe. In Bayern und NRW; eine Kachel hat meist 40 bis 250 MB.';
+        'das Raster der Kacheln zu 1 × 1 km; ein Tipp setzt den Ausschnitt, der Rahmen lässt sich ziehen. ' +
+        'Im 3D-Bild drehen, mit einem Preset wie „Realismus“ oder „Modell“ ansehen, messen — Distanz, ' +
+        'Fläche, Höhe — und Starkregen über das Gelände laufen lassen. In Bayern und NRW; eine Kachel hat ' +
+        'meist 40 bis 250 MB.';
     },
     ziel: () => SEITENLEISTE.matches ? tourSichtbar('#laserSchieneBtn') : tourSichtbar('#mapLaserBtn')
   },
@@ -189,8 +190,9 @@ const TOUR_SCHRITTE = [
     get text() {
       return (SEITENLEISTE.matches ? 'Unter „Karte“ in der Spalte links: ' : 'Hinter dem Regler-Symbol: ') +
         'Karte, dunkle Karte, das amtliche Luftbild (DOP20) und das Geländerelief. Darüber lassen sich ' +
-        'Bahn-Layer, Parzellen, Straßen und Ortsnamen legen — ' + (matchMedia('(pointer: fine)').matches ? 'ein Rechtsklick' : 'lange drücken') + ' auf ' +
-        '„Parzellen" wählt ihre Farbe. Unter „Erklärung" steht zu jedem mehr.';
+        'Bahn-Layer, Parzellen, DB-Netz, Festpunkte, Straßen, Ortsnamen und Gipfel legen — ' +
+        (matchMedia('(pointer: fine)').matches ? 'ein Rechtsklick' : 'lange drücken') + ' auf ' +
+        '„Parzellen", „DB-Netz" oder „Festpunkte" wählt Farbe oder Inhalt. Unter „Erklärung" steht zu jedem mehr.';
     },
     ziel: () => tourSichtbar('#sheet'),
     vorher: () => tourAbschnitt('karte'),
@@ -200,14 +202,15 @@ const TOUR_SCHRITTE = [
     titel: 'Wetter',
     text: 'Luftdruck, Temperatur und Feuchte für die atmosphärische Korrektur am Tachymeter — am eigenen ' +
       'Standort, sonst in der Kartenmitte. Der Druck ist der absolute auf Geländehöhe, nicht der auf ' +
-      'Meereshöhe. Darunter das Regenradar des DWD: eine Stunde zurück, zwei voraus.',
+      'Meereshöhe. Darunter Webcams in der Nähe und das Regenradar des DWD: eine Stunde zurück, zwei ' +
+      'voraus, dahinter das Wettermodell.',
     ziel: () => tourSichtbar('#sheet [data-sec="wetter"]'),
     vorher: () => tourAbschnitt('wetter'),
     nachher: () => closeSheet()
   },
   {
     titel: 'Eigene Dateien und Abstecken',
-    text: 'KML-, KMZ- und GPX-Dateien bleiben auf dem Gerät, auch ohne Netz. Ein Tipp auf einen ' +
+    text: 'KML-, KMZ-, GPX-, DXF- und DWG-Dateien bleiben auf dem Gerät, auch ohne Netz. Ein Tipp auf einen ' +
       'Punkt, dann „Abstecken“: Pfeil und Entfernung zeigen den Weg dorthin — auf Wunsch nach dem ' +
       'Kompass des Handys.',
     ziel: () => tourSichtbar('#sheet [data-sec="kml"]'),
@@ -219,7 +222,7 @@ const TOUR_SCHRITTE = [
     get text() {
       return 'Unter „Ansicht“: hell, dunkel oder wie das Gerät. ' +
         'Unter „' + (SEITENLEISTE.matches ? 'Layer' : 'Eigener Layer') + '“ lässt sich ein beliebiger ' +
-        'WMS-, WMTS- oder XYZ-Dienst über die Karte legen, mit Deckkraft und Anmeldung für geschützte Dienste.';
+        'WMS-, WMTS-, XYZ- oder TileJSON-Dienst über die Karte legen, mit Deckkraft und Anmeldung für geschützte Dienste.';
     },
     // Der WMS-Abschnitt bleibt zu: aufgeklappt reicht er über den Schirm hinaus
     ziel: () => [tourSichtbar('#sheet [data-sec="ansicht"]'), tourSichtbar('#sheet [data-sec="wms"] > summary')].filter(Boolean),
@@ -454,9 +457,9 @@ const HILFE = {
       ziel: () => !laserStelle && tourSichtbar('#bottom .bb-note')
     },
     {
-      titel: 'Rahmen, Rechteck, Polygon, Kacheln',
+      titel: 'Rahmen, Rechteck, Polygon, Kreis, Kacheln',
       text: 'Wie der Ausschnitt entsteht: ein Quadrat um die getippte Stelle, zwei Ecken, beliebig viele ' +
-        'Ecken oder ganze Kacheln zu 1 × 1 km — dort nimmt ein Tipp die Kachel dazu oder wieder heraus. ' +
+        'Ecken, ein Kreis oder ganze Kacheln zu 1 × 1 km — dort nimmt ein Tipp die Kachel dazu oder wieder heraus. ' +
         `In 3D gehen höchstens ${LASER_KACHELN_MAX} Kacheln, offline speichern geht auch mit mehr.`,
       ziel: () => { const k = tourSichtbar('#bottom [data-laser-art]'); return k && k.parentElement; }
     },
@@ -476,8 +479,9 @@ const HILFE = {
     },
     {
       titel: 'In 3D ansehen',
-      text: 'Lädt, entpackt und öffnet die 3D-Ansicht. Dort links die Darstellung (Färbung nach Klasse, Höhe, ' +
-        'Intensität oder Normalen, Klassen ein und aus) und Messen: Distanz, Fläche, Höhe.',
+      text: 'Lädt, entpackt und öffnet die 3D-Ansicht. Dort oben die Presets Realismus, Höhe, Neigung und ' +
+        'Modell, darunter Gelände, Färbung, Gebäude, Bäume, Licht und Auflagen einzeln; dazu Messen ' +
+        '(Distanz, Fläche, Höhe), die Limitbox und der Regen.',
       ziel: () => tourSichtbar('#laserLadenBtn')
     },
     {

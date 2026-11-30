@@ -768,6 +768,16 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   NHN-Höhe als Bessel-Ellipsoidhöhe und rechnet DB_REF → WGS84. `dbrefEllAufschlag` (app.js) gibt den Aufschlag je Punkt,
   `kmlBauen` zieht ihn je Datei ab, wenn der Median Höhe − Aufschlag − Laserboden innerhalb ±3 m liegt (Hinweis im Viewer).
   Echte ETRS89-Ellipsoidhöhen (+ Geoid ~48 m) erkennt das nicht.
+- **Preset Realismus** (30.11.2026, so gewünscht): Schatten 35 %, Kanten 15 %, Verdeckung an (vorher alles aus — wirkte flach).
+  Mit Dach „Luftbild“ sind die Wände deckend (Putzton) und die Gebäude gehen **vor** `EDL_FS` ins Bild der Punkte
+  (`gebZielMat`, Define `IM_ZIEL` ohne Sampler `tiefe` — sonst Rückkopplung mit dem eigenen Ziel), damit Kanten und
+  Verdeckung auch an ihnen wirken; auf dem Schirm dann nur noch ihre Tiefe (Auflagen hinter Häusern), Kantenlinien weg.
+- **Bäume mit LDBV** (30.11.2026, so gewünscht — die erkannten waren viel zu viele): in Bayern holt `laserBaumpunkte` (app.js)
+  aus der Vektor-Webkarte des LDBV (`LDBV_VEKTOR`, Stufe 15, CC BY 4.0, CORS *) die Einzelbäume (`Vegetationspunkt`, klasse
+  „Baum“, `hoehe`) und die Waldflächen (`Vegetationsflaeche` Laub-/Nadelholz). `baeumeFinden(amtlich)`: außerhalb des Waldes
+  nur LDBV-Bäume (Krone aus dem Kronenmodell, ohne hohen Laser dort weggelassen), im Wald weiter die Erkennung — das LDBV
+  führt Einzelbäume erst ab etwa 5,5 m und nie im Wald. Scheitert der Abruf, alles erkannt wie vorher. NRW: nur Erkennung.
+  614_5478: 4754 → 4341 Bäume (598 amtliche), der Rest steht im Wald.
 - **Punktzahl** („… Punkte · jeder n.“) steht immer unter der Quellenangabe (`.lz-fuss-punkte`). **Punktgröße** bis 4 m;
   gemerkt als `groesseRel` (Verhältnis zum Punktabstand), nicht in Metern — sonst blieb sie bei vier Kacheln zu klein.
 - Namensnennung CC BY 4.0: `LASER_QUELLE` (unten in der Ansicht, mit „ausgeschnitten und

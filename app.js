@@ -244,9 +244,9 @@ const svUrl = (lat, lon, blick) =>
   `https://www.google.com/maps/@?api=1&map_action=pano&viewpoint=${lat.toFixed(6)},${lon.toFixed(6)}` +
   (Number.isFinite(blick) ? `&heading=${Math.round(((blick % 360) + 360) % 360)}` : '');
 const svAttr = (lat, lon) => ` data-sv="${lat.toFixed(6)},${lon.toFixed(6)}"`;
-const mapsKnopf = (lat, lon) =>
+const mapsKnopf = (lat, lon, text = 'In Google Maps öffnen') =>
   `<a class="kml-km" data-ik="pin" href="${gmapsUrl(lat, lon)}"${svAttr(lat, lon)} target="_blank" rel="noopener">` +
-  'In Google Maps öffnen</a>';
+  `${text}</a>`;
 
 /** "12+250" → 12.25, "12,5" → 12.5 */
 function toKm(token) {
@@ -7706,31 +7706,39 @@ function merkPunkt(lat, lon) {
   merkLayer.clearLayers();
   const wo = [lat, lon];
 
-  L.marker(wo, {
+  const pin = L.marker(wo, {
     pane: 'kmlIconPane', keyboard: false,
     icon: L.divIcon({ className: '', html: '<div class="merk-pin"></div>',
       iconSize: [18, 18], iconAnchor: [9, 9] })
   }).addTo(merkLayer);
 
   const blase = L.popup({
-    className: 'kml-pop', maxWidth: 300,
+    className: 'kml-pop', maxWidth: 340,
     autoPanPaddingTopLeft: L.point(14 + seitenBreite(), 86), autoPanPaddingBottomRight: L.point(14, 24)
   }).setLatLng(wo).setContent(
     `<b>Gesetzter Punkt</b>` +
-    // UTM statt Grad: so, wie es Tachymeter und Koordinatenlisten führen (wie bei den Festpunkten)
-    `<span>${utmText(lat, lon)}</span>` +
+    // UTM statt Grad: so, wie es Tachymeter und Koordinatenlisten führen (wie bei den Festpunkten).
+    // In einer Zeile samt „(UTM 32)“ — die Blase wird dafür breiter (30.11.2026 gewünscht)
+    `<span class="kml-zeile">${utmText(lat, lon)}</span>` +
     hoeheZeile(lat, lon) +
-    mapsKnopf(lat, lon) +
-    `<button type="button" class="kml-km" data-merkkm data-ik="stein">Kilometer bestimmen</button>` +
-    routeKnopf(lat, lon, 'Gesetzter Punkt')
+    /* Vier Handlungen als 2 × 2 (30.11.2026 gewünscht, mit „In 3D“ dazu): kurze Namen, Symbol darüber.
+     * Ohne Laserdaten (außerhalb Bayern/NRW) nimmt die Route die ganze untere Reihe. */
+    `<div class="kml-raster">` +
+    mapsKnopf(lat, lon, 'Google Maps') +
+    `<button type="button" class="kml-km" data-merkkm data-ik="stein">Kilometer</button>` +
+    routeKnopf(lat, lon, 'Gesetzter Punkt', 'Route') +
+    (laserLandBei(lat, lon) ? `<button type="button" class="kml-km" data-merk3d data-ik="wuerfel">In 3D</button>` : '') +
+    `</div>`
   ).openOn(map);
 
   /* Sprechblase zu heißt Punkt weg — über das ×, mit Escape oder durch einen
    * Griff daneben. Ein eigener Knopf „Punkt entfernen" wäre daneben nur eine
    * zweite Art, dasselbe zu tun. */
+  /* Nur den eigenen Punkt: Wird ein neuer gesetzt, während diese Blase offen ist, schließt sie erst
+   * nach dem Setzen — mit clearLayers nahm sie den neuen Punkt mit (30.11.2026, blauer Punkt fehlte). */
   const aufraeumen = ev => {
     if (ev.popup !== blase) return;
-    merkLayer.clearLayers();
+    merkLayer.removeLayer(pin);
     map.off('popupclose', aufraeumen);
   };
   map.on('popupclose', aufraeumen);
@@ -7741,6 +7749,11 @@ function merkPunkt(lat, lon) {
   if (knopf) knopf.addEventListener('click', () => {
     map.closePopup();
     kmAnStelle(lat, lon, PUNKT_TOL);
+  });
+  const k3d = el && el.querySelector('[data-merk3d]');
+  if (k3d) k3d.addEventListener('click', () => {
+    map.closePopup();
+    laserAufStelle(lat, lon, 'Gesetzter Punkt');
   });
 }
 
@@ -8950,6 +8963,44 @@ async function laserStrassen(e0, n0, e1, n1) {
   return { strassen, namen };
 }
 
+/** Amtliche Bäume (30.11.2026, so gewünscht: die erkannten waren viel zu viele): aus der Vektor-Webkarte
+ *  des LDBV (Stufe 15, CC BY 4.0, CORS *). Ebene Vegetationspunkt (klasse „Baum“, hoehe in m) — nur
+ *  Einzelbäume ab etwa 5,5 m, nie im Wald; dazu die Waldflächen (Vegetationsflaeche Laub-/Nadelholz),
+ *  in denen laser.js weiter selbst erkennt. { baeume: [{ e, n, h }], wald: [[[e, n] …] Umringe] } in UTM32. */
+const LDBV_VEKTOR = 'https://vt1.bayernwolke.de/tiles/web_vektor_by/15/{x}/{y}.pbf';
+const LDBV_WALD = new Set(['Laubholz', 'Nadelholz', 'Laub- und Nadelholz', 'Wald']);
+async function laserBaumpunkte(e0, n0, e1, n1) {
+  const [s, w, n, o] = laserGrad(e0, n0, e1, n1);
+  const Z = 15, N = 2 ** Z;
+  const kx = lon => Math.floor((lon + 180) / 360 * N);
+  const ky = lat => Math.floor((1 - Math.asinh(Math.tan(lat * Math.PI / 180)) / Math.PI) / 2 * N);
+  const x0 = kx(w), x1 = kx(o), y0 = ky(n), y1 = ky(s);
+  if ((x1 - x0 + 1) * (y1 - y0 + 1) > 150) throw new Error('Der Ausschnitt ist für die amtlichen Bäume zu groß.');
+  const kacheln = [];
+  for (let x = x0; x <= x1; x++) for (let y = y0; y <= y1; y++) kacheln.push([x, y]);
+  const baeume = [], wald = [];
+  await Promise.all(kacheln.map(async ([x, y]) => {
+    const r = await fetch(LDBV_VEKTOR.replace('{x}', x).replace('{y}', y));
+    if (r.status === 404 || r.status === 204) return;      // außerhalb Bayerns
+    if (!r.ok) throw new Error(`LDBV-Vektorkarte: HTTP ${r.status}`);
+    const ebenen = mvtLesen(await r.arrayBuffer(), ['Vegetationspunkt', 'Vegetationsflaeche']);
+    const utm = ([u, v]) => utm32Hin(Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / N))) * 180 / Math.PI, (x + u) / N * 360 - 180);
+    for (const f of ebenen.Vegetationspunkt || []) {
+      const p = f.typ === 1 && f.eig.klasse === 'Baum' && f.linien[0] && f.linien[0][0];
+      // Punkte im Puffer der Nachbarkachel nicht doppelt
+      if (!p || p[0] < 0 || p[0] >= 1 || p[1] < 0 || p[1] >= 1) continue;
+      const [e, nn] = utm(p), h = Number(f.eig.hoehe);
+      if (e >= e0 && e <= e1 && nn >= n0 && nn <= n1) baeume.push({ e, n: nn, h: Number.isFinite(h) && h > 0 ? h : null });
+    }
+    // Waldflächen: je Kachel beschnitten, überlappen sich am Rand — für eine Maske egal
+    for (const f of ebenen.Vegetationsflaeche || []) {
+      if (f.typ !== 3 || !LDBV_WALD.has(f.eig.klasse)) continue;
+      for (const l of f.linien) if (l.length > 2) wald.push(l.map(utm));
+    }
+  }));
+  return { baeume, wald };
+}
+
 /** Gipfel im Rechteck (11.11.2026): [{ name, ele (m, OSM) oder null, e, n }]. Aus der Ebene
  *  mountain_peak, nur peak/volcano; Punkte im Puffer der Nachbarkachel nicht doppelt. */
 async function laserGipfel(e0, n0, e1, n1) {
@@ -9031,11 +9082,15 @@ function laserKatasterFarbe(wert) {
 function laserAufErgebnis() {
   const p = view.point;
   if (!p) return;
-  const text = $('#bottom .bb-title') ? $('#bottom .bb-title').textContent : '';
+  laserAufStelle(p.lat, p.lon, $('#bottom .bb-title') ? $('#bottom .bb-title').textContent : '');
+}
+
+/** Laserpunkte um eine Stelle öffnen (Suchergebnis oder gesetzter Punkt), die Stelle darin markiert. */
+function laserAufStelle(lat, lon, text) {
   laserStart();
   // Ein Kreis um die gesuchte Stelle (18.11.2026 gewünscht, vorher das Quadrat des Rahmens)
   laserArt = 'kreis';
-  const [e, n] = utm32Hin(p.lat, p.lon);
+  const [e, n] = utm32Hin(lat, lon);
   laserZiel = { e, n, text };
   laserStelle = { e, n };
   laserUmriss = laserKreisPunkte(e, n, laserRadius);
@@ -9413,7 +9468,7 @@ async function laserLaden(auswahl = null) {
           ...(unterzeile ? { unterzeile } : {}),
           dichter: a => laserLaden(a), ...(auswahl ? { ausBox: true, ganz: () => laserLaden(), kamera: auswahl.kamera } : {}),
           utm: utm32Hin, luftbild: land.luftbild ? laserLuftbildUrl(landKey) : null, gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, kostra: laserKostra,
-          achsen: laserAchsen, strassen: laserStrassen, gipfel: laserGipfel, kml: laserKml, kmlStil: laserKmlStil, ziel: laserZiel, kataster: land.kataster ? laserKatasterUrl(landKey) : null, katasterFarbe: parzFarbe(),
+          achsen: laserAchsen, strassen: laserStrassen, gipfel: laserGipfel, baumpunkte: landKey === 'by' ? laserBaumpunkte : null, kml: laserKml, kmlStil: laserKmlStil, ziel: laserZiel, kataster: land.kataster ? laserKatasterUrl(landKey) : null, katasterFarbe: parzFarbe(),
           katasterFarben: PARZ_FARBEN, katasterFarbeSetzen: laserKatasterFarbe,
           kacheln: kacheln.filter(k => da.includes(k.kachel)), bereich, umriss, exportieren: laserExportieren, exportAbbrechen: laserExportAbbrechen },
           { beimSchliessen: () => { if (laserExportMelden) laserExportAbbrechen(); if (!laserTausch) wacheLaserZu(); } });
@@ -12987,9 +13042,9 @@ let routeLetzterTipp = 0;
 let routeLayer = null;
 
 /* Ein Knopf in den Sprechblasen — gebunden einmal am Dokument (routeBinden) */
-const routeKnopf = (lat, lon, name = '') =>
+const routeKnopf = (lat, lon, name = '', text = 'Route mit dem Auto') =>
   `<button type="button" class="kml-km" data-ik="route" data-route="${lat.toFixed(6)},${lon.toFixed(6)}" data-route-name="${esc(name)}">` +
-  `Route mit dem Auto</button>`;
+  `${text}</button>`;
 
 function routeBinden() {
   document.addEventListener('click', ev => {
