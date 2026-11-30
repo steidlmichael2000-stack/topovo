@@ -2028,7 +2028,8 @@ let prefs = {
   gpUeberLaengs: 10,                     // Profil am Gleis, längs: eigene Überhöhung
   mappeText: '', mappeBreite: 50, mappeUeber: 1, mappeGeb: false, mappeDom: false,   // Profilmappe
   tourAngeboten: false,                  // die Tour wurde beim ersten Start schon einmal angeboten
-  wms: { url: '', layers: '', opacity: 75, on: false }   // nur Adresse und Layer, nie Zugangsdaten
+  // nur Adresse und Layer, nie Zugangsdaten; kachel = { quelle, vorlage, maxZoom } bei WMTS, XYZ und TileJSON
+  wms: { url: '', layers: '', opacity: 75, on: false, kachel: null }
 };
 let recent = [];   // nicht "history" nennen — das ist window.history
 
@@ -4095,7 +4096,23 @@ function wmsUrlFehler(u) {
 function wmsBuild() {
   const url = (prefs.wms.url || '').trim();
   const layers = (prefs.wms.layers || '').trim();
-  if (!url || !layers || !wmsUrlOk(url)) return null;
+  if (!url || !wmsUrlOk(url)) return null;
+  const k = wmsKachel();
+  if (k) {
+    // WMTS, XYZ, TileJSON: fertige Kacheln in Web-Mercator; über die höchste Stufe hinaus vergrößert
+    const layer = L.tileLayer(k.vorlage, {
+      opacity: (prefs.wms.opacity || 75) / 100, crossOrigin: false,
+      maxNativeZoom: k.maxZoom || 19, maxZoom: 22, tms: !!k.tms,
+      // WMTS: unter der kleinsten Stufe keine Kacheln; {tm} = Name der Matrix zur Stufe
+      ...(k.matrix ? { minZoom: k.minZoom || 0, tm: data => k.matrix[data.z] } : {})
+    });
+    wmsFehler = 0;
+    layer.on('tileerror', () => {
+      if (++wmsFehler === 4) toast('Kacheln kommen nicht — Adresse oder Layer prüfen. Außerhalb des Kartenblatts ist das normal.');
+    });
+    return layer;
+  }
+  if (!layers || wmsArt(url) !== 'wms') return null;
 
   const layer = L.tileLayer.wms(url, {
     layers, format: 'image/png', transparent: true, version: '1.3.0',
@@ -4118,6 +4135,157 @@ function wmsBuild() {
   return layer;
 }
 
+/* WMTS, XYZ und TileJSON (30.11.2026 gewünscht, z. B. die Links von oldmapsonline.org) im selben
+ * Abschnitt wie der WMS. Welche Art, verrät die Adresse: {z}/{x}/{y} = XYZ, .json oder /tiles/ = TileJSON,
+ * „wmts“ = WMTS. Aus TileJSON und WMTS-Capabilities wird beim Laden eine XYZ-Vorlage gebaut und mit der
+ * Adresse gemerkt (prefs.wms.kachel) — so lädt der Layer beim nächsten Start ohne Abfrage. */
+function wmsArt(url) {
+  if (/\{z\}/i.test(url) && /\{x\}/i.test(url) && /\{-?y\}/i.test(url)) return 'xyz';
+  if (/\.json(\?|$)|\/tiles\/[^/]+\/?$|tilejson/i.test(url)) return 'tilejson';
+  if (/wmts/i.test(url)) return 'wmts';
+  return 'wms';
+}
+/** Die gemerkte Kachelvorlage zur jetzigen Adresse, bei XYZ die Adresse selbst; sonst null. */
+function wmsKachel() {
+  const url = (prefs.wms.url || '').trim();
+  if (wmsArt(url) === 'xyz') return { vorlage: url.replace(/\{-y\}/i, '{y}'), tms: /\{-y\}/i.test(url), maxZoom: 19 };
+  const k = prefs.wms.kachel;
+  return k && k.quelle === url && (!k.layer || k.layer === (prefs.wms.layers || '').trim()) ? k : null;
+}
+/** Vorlagen bleiben nur https; {s}-Platzhalter und große Buchstaben auf Leaflets Form. */
+function kachelVorlage(t) {
+  const v = String(t || '').replace(/\{(z|x|y)\}/gi, (m, c) => `{${c.toLowerCase()}}`);
+  return /^https:\/\//.test(v) && /\{(z|tm)\}/.test(v) ? v : null;
+}
+async function tileJsonLaden(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error('HTTP ' + r.status);
+  const j = await r.json();
+  const vorlage = kachelVorlage((j.tiles || [])[0]);
+  if (!vorlage) throw new Error('keine Kacheladresse im TileJSON');
+  return { quelle: url, layer: '', vorlage, maxZoom: Number.isFinite(j.maxzoom) ? j.maxzoom : 19, tms: j.scheme === 'tms', name: j.name || '' };
+}
+/** WMTS-Capabilities → [{ name, title, vorlage, maxZoom }], nur Layer mit einem Web-Mercator-Satz. */
+function parseWmtsCapabilities(xmlText, basis) {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  if (doc.getElementsByTagName('parsererror').length) throw new Error('kein gültiges XML');
+  const kind = (el, name) => [...el.children].find(c => c.localName === name);
+  const text = (el, name) => { const c = el && kind(el, name); return c ? c.textContent.trim() : ''; };
+  const inhalt = doc.getElementsByTagNameNS('*', 'Contents')[0];
+  if (!inhalt) throw new Error('keine WMTS-Capabilities');
+  // Kachelsätze in Web-Mercator: Stufe je Matrix aus dem Maßstab (Stufe 0 = 559082264 bei 256 px)
+  const saetze = new Map();
+  for (const ts of [...inhalt.children].filter(c => c.localName === 'TileMatrixSet')) {
+    const crs = text(ts, 'SupportedCRS'), wk = text(ts, 'WellKnownScaleSet');
+    if (!/3857|900913|GoogleMapsCompatible/i.test(crs + ' ' + wk)) continue;
+    // Nur Matrizen mit dem Ursprung der Welt (oben links −20037508, 20037508) und einem Maßstab, der genau
+    // auf eine Stufe fällt — sonst passen die Kachelnummern nicht zu Leaflets Raster
+    const stufen = new Map();
+    for (const tm of [...ts.children].filter(c => c.localName === 'TileMatrix')) {
+      const zf = Math.log2(559082264.0287178 / parseFloat(text(tm, 'ScaleDenominator'))), z = Math.round(zf);
+      const [a, b] = text(tm, 'TopLeftCorner').split(/\s+/).map(Number).map(Math.abs);
+      if (Math.abs(zf - z) < 0.01 && Math.abs(a - 20037508.34) < 1 && Math.abs(b - 20037508.34) < 1) stufen.set(z, text(tm, 'Identifier'));
+    }
+    if (stufen.size) saetze.set(text(ts, 'Identifier'), stufen);
+  }
+  const kvp = (() => {
+    for (const op of doc.getElementsByTagNameNS('*', 'Operation')) {
+      if (op.getAttribute('name') !== 'GetTile') continue;
+      const get = op.getElementsByTagNameNS('*', 'Get')[0];
+      const href = get && (get.getAttribute('xlink:href') || get.getAttributeNS('http://www.w3.org/1999/xlink', 'href'));
+      if (href) return href;
+    }
+    return basis.split('?')[0];
+  })();
+  const raus = [];
+  for (const ly of [...inhalt.children].filter(c => c.localName === 'Layer')) {
+    const name = text(ly, 'Identifier'), title = text(ly, 'Title');
+    const stil = [...ly.children].filter(c => c.localName === 'Style');
+    const stilId = text(stil.find(x => x.getAttribute('isDefault') === 'true') || stil[0], 'Identifier') || 'default';
+    // Von mehreren passenden Sätzen der mit den meisten Stufen
+    const satzId = [...ly.children].filter(c => c.localName === 'TileMatrixSetLink').map(c => text(c, 'TileMatrixSet'))
+      .filter(id => saetze.has(id)).sort((x, y) => saetze.get(y).size - saetze.get(x).size)[0];
+    if (!name || !satzId) continue;
+    const stufen = saetze.get(satzId), zs = [...stufen.keys()];
+    const matrix = Object.fromEntries(stufen);       // Stufe → Name der Matrix („5“, „05“, „EPSG:3857:5“ …)
+    const res = [...ly.children].find(c => c.localName === 'ResourceURL' && c.getAttribute('resourceType') === 'tile');
+    let v;
+    if (res) {
+      v = res.getAttribute('template')
+        .replace(/\{TileMatrixSet\}/gi, satzId).replace(/\{Style\}/gi, stilId)
+        .replace(/\{TileMatrix\}/gi, '{tm}').replace(/\{TileRow\}/gi, '{y}').replace(/\{TileCol\}/gi, '{x}');
+    } else {
+      const format = text(ly, 'Format') || 'image/png';
+      v = `${kvp}${kvp.includes('?') ? '&' : '?'}SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${encodeURIComponent(name)}` +
+        `&STYLE=${encodeURIComponent(stilId)}&FORMAT=${encodeURIComponent(format)}&TILEMATRIXSET=${encodeURIComponent(satzId)}` +
+        `&TILEMATRIX={tm}&TILEROW={y}&TILECOL={x}`;
+    }
+    const vorlage = kachelVorlage(v);
+    if (vorlage) raus.push({ name, title, vorlage, matrix, minZoom: Math.min(...zs), maxZoom: Math.max(...zs) });
+  }
+  return raus;
+}
+/** Capabilities eines WMTS holen: die Adresse selbst, sonst die üblichen Endungen. */
+async function wmtsCapsHolen(url) {
+  const basis = url.replace(/\/+$/, '');
+  const versuche = /getcapabilities|wmtscapabilities/i.test(url) ? [url]
+    : [url, basis + '/WMTSCapabilities.xml', basis + '/1.0.0/WMTSCapabilities.xml', basis + (url.includes('?') ? '&' : '?') + 'SERVICE=WMTS&REQUEST=GetCapabilities'];
+  let fehler = null;
+  for (const v of versuche) {
+    try {
+      const r = await fetch(v);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const t = await r.text();
+      if (!/<(\w+:)?Capabilities[\s>]/.test(t)) throw new Error('keine Capabilities');
+      return { xml: t, adresse: v };
+    } catch (err) { fehler = err; }
+  }
+  throw fehler;
+}
+function wmtsZeigeLayer(liste, quelle) {
+  const box = $('#wmsList');
+  if (!liste.length) { box.innerHTML = '<p class="fine">Kein Layer in Web-Mercator (EPSG:3857) gefunden — den kann die Karte nicht zeigen.</p>'; return; }
+  const setzen = l => {
+    prefs.wms.layers = l.name;
+    prefs.wms.kachel = { quelle, layer: l.name, vorlage: l.vorlage, matrix: l.matrix, minZoom: l.minZoom, maxZoom: l.maxZoom };
+    $('#wmsLayers').value = l.name;
+    saveStore();
+    wmsApply(true);
+  };
+  // Nur einer: gleich einstellen
+  if (liste.length === 1) { setzen(liste[0]); box.innerHTML = ''; toast('WMTS-Layer „' + (liste[0].title || liste[0].name) + '" eingestellt.'); return; }
+  box.innerHTML = '<p class="fine">WMTS — Layer wählen:</p>' + liste.slice(0, 40).map((l, i) =>
+    `<button class="fac-item" type="button" data-wl="${i}">${esc(l.name)}${l.title && l.title !== l.name ? `<small>${esc(l.title)}</small>` : ''}</button>`).join('');
+  box.querySelectorAll('[data-wl]').forEach(btn => btn.addEventListener('click', () => {
+    const l = liste[Number(btn.dataset.wl)];
+    setzen(l);
+    toast('Layer „' + l.name + '" eingestellt.');
+  }));
+}
+/** „Layer laden“ bzw. „Anzeigen“ bei WMTS und TileJSON: Vorlage holen. true, wenn danach eine da ist. */
+async function wmsKachelLaden(url) {
+  const art = wmsArt(url);
+  $('#wmsList').innerHTML = '<p class="fine">Frage den Dienst …</p>';
+  try {
+    if (art === 'tilejson') {
+      prefs.wms.kachel = await tileJsonLaden(url);
+      prefs.wms.layers = '';
+      $('#wmsLayers').value = '';
+      $('#wmsList').innerHTML = `<p class="fine">TileJSON${prefs.wms.kachel.name ? ' „' + esc(prefs.wms.kachel.name) + '“' : ''} bis Stufe ${prefs.wms.kachel.maxZoom}.</p>`;
+      saveStore();
+      return true;
+    }
+    const { xml, adresse } = await wmtsCapsHolen(url);
+    wmtsZeigeLayer(parseWmtsCapabilities(xml, adresse), url);
+    $('#wmsPaste').hidden = true;
+    return !!wmsKachel();
+  } catch (err) {
+    $('#wmsList').innerHTML = `<p class="fine">Direktabfrage nicht möglich (${esc(err.message)}). Mit der XYZ-Adresse des Dienstes
+      (…/{z}/{x}/{y}.png) geht es ohne Abfrage.</p>`;
+    return false;
+  }
+}
+
 function wmsApply(sichtbar) {
   if (wmsLayer) { map.removeLayer(wmsLayer); wmsLayer = null; }
   prefs.wms.on = !!sichtbar;
@@ -4126,7 +4294,7 @@ function wmsApply(sichtbar) {
     if (!wmsLayer) {
       prefs.wms.on = false;
       const url = (prefs.wms.url || '').trim();
-      toast(url && wmsUrlFehler(url) ? wmsUrlFehler(url) : 'Bitte Adresse und Layer-Namen eintragen.');
+      toast(url && wmsUrlFehler(url) ? wmsUrlFehler(url) : url && wmsArt(url) !== 'wms' ? 'Bitte erst „Layer laden“.' : 'Bitte Adresse und Layer-Namen eintragen.');
     }
     else wmsLayer.addTo(map);
   }
@@ -4206,6 +4374,9 @@ async function wmsLoadLayers() {
   const url = ($('#wmsUrl').value || '').trim();
   if (!url) { toast('Bitte zuerst die Adresse des Dienstes eintragen.'); return; }
   if (!wmsUrlOk(url)) { toast(wmsUrlFehler(url)); return; }
+  const art = wmsArt(url);
+  if (art === 'xyz') { $('#wmsList').innerHTML = '<p class="fine">XYZ-Kacheln — braucht keinen Layer-Namen.</p>'; wmsApply(true); return; }
+  if (art !== 'wms') { if (await wmsKachelLaden(url) && wmsArt(url) === 'tilejson') wmsApply(true); return; }
   $('#wmsList').innerHTML = '<p class="fine">Frage den Dienst …</p>';
   const sep = url.includes('?') ? '&' : '?';
   try {
@@ -4228,7 +4399,9 @@ function wmsLogin() {
   // GetCapabilities aufrufen: Der Browser fragt die Zugangsdaten ab und merkt sie
   // sich für die Domain. Nebenbei sieht man dort die verfügbaren Layer.
   const sep = url.includes('?') ? '&' : '?';
-  window.open(url + sep + 'SERVICE=WMS&REQUEST=GetCapabilities', '_blank', 'noopener');
+  const art = wmsArt(url);
+  window.open(art === 'wms' ? url + sep + 'SERVICE=WMS&REQUEST=GetCapabilities' : art === 'wmts' && !/capabilities/i.test(url)
+    ? url + sep + 'SERVICE=WMTS&REQUEST=GetCapabilities' : url, '_blank', 'noopener');
   toast('Im neuen Tab anmelden und speichern lassen, dann hierher zurück.');
 }
 
@@ -8766,7 +8939,7 @@ async function laserStrassen(e0, n0, e1, n1) {
     for (const f of ebenen.transportation || []) {
       const stufe = STR_KLASSEN[f.eig.class];
       if (f.typ !== 2 || stufe == null || f.eig.brunnel === 'tunnel') continue;
-      for (const l of f.linien) strassen.push({ stufe, pts: l.map(utm) });
+      for (const l of f.linien) strassen.push({ stufe, bruecke: f.eig.brunnel === 'bridge', pts: l.map(utm) });
     }
     for (const f of ebenen.transportation_name || []) {
       const name = f.eig['name:de'] || f.eig.name || f.eig.ref;
@@ -15877,13 +16050,25 @@ function bind() {
   on('#wmsOpacity', 'change', saveStore);
 
   on('#wmsLogin', 'click', () => { wmsSave(); wmsLogin(); });
-  on('#wmsToggle', 'click', () => { wmsSave(); wmsApply(!prefs.wms.on); });
+  on('#wmsToggle', 'click', async () => {
+    wmsSave();
+    // WMTS oder TileJSON ohne gemerkte Vorlage: erst den Dienst fragen
+    const url = (prefs.wms.url || '').trim();
+    if (!prefs.wms.on && url && wmsUrlOk(url) && ['wmts', 'tilejson'].includes(wmsArt(url)) && !wmsKachel()
+      && !(await wmsKachelLaden(url))) return;
+    if (prefs.wms.on && wmsLayer) { wmsApply(false); return; }
+    wmsApply(true);
+  });
   on('#wmsLoad', 'click', () => { wmsSave(); wmsLoadLayers(); });
   on('#wmsParse', 'click', () => {
     const el = $('#wmsXml');
     const xml = el ? el.value.trim() : '';
     if (!xml) { toast('Bitte das XML einfügen.'); return; }
-    try { wmsShowLayers(parseWmsCapabilities(xml)); }
+    const url = (prefs.wms.url || '').trim();
+    try {
+      if (/TileMatrixSet/.test(xml)) wmtsZeigeLayer(parseWmtsCapabilities(xml, url), url);
+      else wmsShowLayers(parseWmsCapabilities(xml));
+    }
     catch (err) { toast('XML nicht lesbar: ' + err.message); }
   });
 

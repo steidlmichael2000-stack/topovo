@@ -1968,32 +1968,85 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   let achsen = null, kmlAufl = null, zielAufl = null, strassen = null, kataster = null, katLaedt = false;
   const achsKnopf = $('.lz-achsen'), kmlKnopf = $('.lz-kml'), strKnopf = $('.lz-strassen');
 
-  /** Linienzug in UTM32 → Stücke auf dem Boden (Vector3, lokal), auf den Ausschnitt beschnitten. */
-  function aufBoden(pts) {
+  /** Linienzug in UTM32 → Stücke auf dem Boden (Vector3, lokal), auf den Ausschnitt beschnitten.
+   *  Für Achsen und Wege (30.11.2026 gewünscht) mit Ausgleich, damit sie über ausgesparte Brücken
+   *  hinweglaufen statt ins Tal zu stürzen: steig = größte Steigung (sonst ungeglättet), luecke = so
+   *  lange Stücke ohne Boden (Fluss unter der Brücke) werden geradlinig überbrückt, bruecke = das
+   *  ganze Stück ist eine Brücke (OSM) und läuft gerade von Widerlager zu Widerlager. */
+  function aufBoden(pts, { steig = Infinity, luecke = 0, bruecke = false } = {}) {
     const stuecke = [];
     let lauf = [];
+    const ab = () => { if (lauf.length > 1) stuecke.push(...ausgleichen(lauf, steig, luecke, bruecke)); lauf = []; };
     const setzen = (x, y) => {
-      const b = Math.abs(x) <= halb && Math.abs(y) <= halb ? bodenHoehe(x, y) : null;
-      if (b) { lauf.push(new THREE.Vector3(x, y, b.z + ANHEBEN)); return; }
-      if (lauf.length > 1) stuecke.push(lauf);
-      lauf = [];
+      if (Math.abs(x) > halb || Math.abs(y) > halb) { ab(); return; }
+      const b = bodenHoehe(x, y);
+      lauf.push({ x, y, z: b ? b.z : NaN });
     };
     for (let i = 0; i < pts.length; i++) {
       const x = pts[i][0] - d.mitte[0], y = pts[i][1] - d.mitte[1];
       if (i === 0) { setzen(x, y); continue; }
       const x0 = pts[i - 1][0] - d.mitte[0], y0 = pts[i - 1][1] - d.mitte[1];
       // Kanten ganz außerhalb überspringen, ohne sie abzutasten
-      if (Math.max(x0, x) < -halb || Math.min(x0, x) > halb || Math.max(y0, y) < -halb || Math.min(y0, y) > halb) {
-        if (lauf.length > 1) stuecke.push(lauf);
-        lauf = [];
-        continue;
-      }
+      if (Math.max(x0, x) < -halb || Math.min(x0, x) > halb || Math.max(y0, y) < -halb || Math.min(y0, y) > halb) { ab(); continue; }
       const teile = Math.max(1, Math.ceil(Math.hypot(x - x0, y - y0) / SCHRITT));
       for (let k = 1; k <= teile; k++) setzen(x0 + (x - x0) * k / teile, y0 + (y - y0) * k / teile);
     }
-    if (lauf.length > 1) stuecke.push(lauf);
+    ab();
     return stuecke;
   }
+  /** Ein abgetasteter Lauf [{x, y, z (NaN = kein Boden)}] → Stücke aus Vector3, ausgeglichen (siehe aufBoden). */
+  function ausgleichen(lauf, steig, luecke, bruecke) {
+    const n = lauf.length, s = new Float64Array(n), z = Float64Array.from(lauf, p => p.z);
+    for (let i = 1; i < n; i++) s[i] = s[i - 1] + Math.hypot(lauf[i].x - lauf[i - 1].x, lauf[i].y - lauf[i - 1].y);
+    const gerade = (a, b) => { for (let i = a + 1; i < b; i++) z[i] = z[a] + (z[b] - z[a]) * (s[i] - s[a]) / (s[b] - s[a] || 1); };
+    // Kurze Lücken ohne Boden geradlinig schließen, lange trennen
+    const teile = [];
+    let von = -1;
+    for (let i = 0; i < n; i++) {
+      if (Number.isNaN(z[i])) continue;
+      if (von < 0) { von = i; continue; }
+      const vorher = i - 1;
+      if (Number.isNaN(z[vorher])) {
+        let l = vorher;
+        while (Number.isNaN(z[l])) l--;
+        if (s[i] - s[l] <= luecke) gerade(l, i);
+        else { teile.push([von, l]); von = i; }
+      }
+    }
+    if (von >= 0) {
+      let e = n - 1;
+      while (Number.isNaN(z[e])) e--;
+      teile.push([von, e]);
+    }
+    const raus = [];
+    for (const [a, e] of teile) {
+      if (e <= a) continue;
+      if (bruecke) gerade(a, e);
+      else if (Number.isFinite(steig)) {
+        /* Hülle mit höchstens „steig“ von beiden Seiten: wo der Boden tiefer liegt (Brücke ausgespart,
+         * Bach im Durchlass), läuft die Linie gerade vom letzten zum nächsten Punkt, der wieder trägt. */
+        const vor = new Float64Array(e - a + 1), rueck = new Float64Array(e - a + 1);
+        vor[0] = z[a];
+        for (let i = a + 1; i <= e; i++) vor[i - a] = Math.max(z[i], vor[i - a - 1] - steig * (s[i] - s[i - 1]));
+        rueck[e - a] = z[e];
+        for (let i = e - 1; i >= a; i--) rueck[i - a] = Math.max(z[i], rueck[i - a + 1] - steig * (s[i + 1] - s[i]));
+        let i = a;
+        while (i <= e) {
+          if (Math.min(vor[i - a], rueck[i - a]) - z[i] <= 0.3) { i++; continue; }
+          let j = i;
+          while (j + 1 <= e && Math.min(vor[j + 1 - a], rueck[j + 1 - a]) - z[j + 1] > 0.3) j++;
+          if (i > a && j < e) gerade(i - 1, j + 1);
+          else for (let k = i; k <= j; k++) z[k] = Math.min(vor[k - a], rueck[k - a]);
+          i = j + 1;
+        }
+      }
+      raus.push(lauf.slice(a, e + 1).map((p, k) => new THREE.Vector3(p.x, p.y, z[a + k] + ANHEBEN)));
+    }
+    return raus;
+  }
+  /* Größte Steigung für den Ausgleich: Bahn 6 %, Straßen nach Stufe (Haupt, Neben, Weg) */
+  const ACHS_AUSGLEICH = { steig: 0.06, luecke: 150 };
+  const STR_AUSGLEICH = [0.12, 0.18, 0.3].map(steig => ({ steig, luecke: 150 }));
   function auflLinie(punkte, mat) {
     const l = new THREE.Line(new THREE.BufferGeometry().setFromPoints(punkte), mat);
     l.renderOrder = 5;
@@ -2037,7 +2090,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     achsKnopf.classList.remove('laedt');
     const gruppe = new THREE.Group(), schilder = [], laengste = new Map();
     for (const a of liste) {
-      for (const st of aufBoden(a.pts)) {
+      for (const st of aufBoden(a.pts, ACHS_AUSGLEICH)) {
         gruppe.add(auflLinie(st, achsMat));
         const l = st.length;
         if (!laengste.has(a.nr) || laengste.get(a.nr).length < l) laengste.set(a.nr, st);
@@ -2146,12 +2199,12 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     strKnopf.classList.remove('laedt');
     if (!liste) { strKnopf.querySelector('small').textContent = 'aus'; hinweis('Das Straßennetz ließ sich nicht laden.'); return; }
     const gruppe = new THREE.Group(), schilder = [], stuecke = [];
-    for (const s of liste.strassen) for (const st of aufBoden(s.pts)) stuecke.push({ stufe: s.stufe, st });
+    for (const s of liste.strassen) for (const st of aufBoden(s.pts, { ...STR_AUSGLEICH[s.stufe], bruecke: !!s.bruecke })) stuecke.push({ stufe: s.stufe, st });
     /* Je Name das längste Stück und die wichtigste Stufe. Reihenfolge = Vorrang beim Entzerren
      * (strNamenSetzen): Hauptstraßen vor Nebenstraßen vor Wegen, darin die längeren zuerst. */
     const laengste = new Map();
     for (const nm of liste.namen) {
-      for (const st of aufBoden(nm.pts)) {
+      for (const st of aufBoden(nm.pts, STR_AUSGLEICH[nm.stufe ?? 2])) {
         const da = laengste.get(nm.name);
         if (!da || da.st.length < st.length) laengste.set(nm.name, { st, stufe: Math.min(nm.stufe ?? 2, da ? da.stufe : 2) });
         else da.stufe = Math.min(da.stufe, nm.stufe ?? 2);
@@ -2184,6 +2237,12 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
    * Luftbild — vorher eine eigene Fläche darüber, die über Bäumen und Häusern schwebte. Erst beim ersten
    * Einschalten geholt. */
   const katKnopf = $('.lz-kataster'), katWahl = $('.lz-kat-wahl');
+  /* Die Wahlen unter Kataster und KML/GPX (langer Druck): immer nur eine offen, und sie gehen mit
+   * ihrem Abschnitt zu (30.11.2026: blieben sonst beim nächsten Aufklappen stehen). */
+  const wahlenZu = () => wurzel.querySelectorAll('.lz-wahl').forEach(w => { w.hidden = true; });
+  wurzel.querySelector('.lz-tafel').addEventListener('toggle', ev => {
+    if (ev.target.matches && ev.target.matches('details') && !ev.target.open) ev.target.querySelectorAll('.lz-wahl').forEach(w => { w.hidden = true; });
+  }, true);
   /* Farbe: die der Karte; Schwarz nur, wenn hier bewusst gewählt — von der Karte kommt es meist
    * als „auto“ auf dem Stadtplan und verschwände auf dem dunklen Grund. */
   let katFarbe = /^#[0-9a-f]{6}$/i.test(info.katasterFarbe || '') && info.katasterFarbe !== '#000000' ? info.katasterFarbe : '#ffd60a';
@@ -2204,7 +2263,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   }
   if (katKnopf && info.katasterFarben) {
     katKnopf.querySelector('.lz-feld').style.background = katFarbe;
-    langDruck(katKnopf, () => { katWahl.hidden = !katWahl.hidden; if (!katWahl.hidden) katWahlBauen(); });
+    langDruck(katKnopf, () => { const auf = katWahl.hidden; wahlenZu(); katWahl.hidden = !auf; if (auf) katWahlBauen(); });
   } else if (katKnopf) katKnopf.querySelector('.ifg-wahl-zeichen').remove();
   function katZeigen(an) {
     auflZeigen(kataster, katKnopf, an, 'an');
@@ -2301,6 +2360,23 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     }
     return kmlSymTex.get(k);
   }
+  /* Tiefentest der Symbole (30.11.2026): Ein Punkt auf dem Boden steckt mit der unteren Hälfte seines
+   * Symbols im Gelände und wurde halb abgeschnitten. Für die Tiefe rückt das Symbol deshalb um gut seinen
+   * Radius (in Metern an dieser Stelle) zur Kamera — Bodenpunkte bleiben ganz, was wirklich darunter
+   * oder hinter einem Hang liegt, bleibt verdeckt und erscheint blass (bild). */
+  const kmlTiefe = { bildH: { value: 1 }, halb: { value: KML_SYM_PX * 0.6 }, groesse: new THREE.Vector2() };
+  function kmlSymTiefe(shader) {
+    shader.uniforms.kmlBildH = kmlTiefe.bildH;
+    shader.uniforms.kmlHalb = kmlTiefe.halb;
+    shader.vertexShader = 'uniform float kmlBildH;\nuniform float kmlHalb;\n' + shader.vertexShader.replace('#include <project_vertex>', `#include <project_vertex>
+      {
+        bool persp = isPerspectiveMatrix(projectionMatrix);
+        float mpp = 2.0 * (persp ? -mvPosition.z : 1.0) / (projectionMatrix[1][1] * kmlBildH);
+        float k = kmlHalb * mpp;
+        if (persp) mvPosition.xyz *= max(0.0, 1.0 - k / length(mvPosition.xyz)); else mvPosition.z += k;
+        gl_Position = projectionMatrix * mvPosition;
+      }`);
+  }
   const kmlMats = new Map();
   const kmlMat = (farbe, art) => {
     const k = art + farbe;
@@ -2359,6 +2435,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       geo.setAttribute('position', new THREE.Float32BufferAttribute(lagen, 3));
       const mat = new THREE.PointsMaterial({ map: kmlSymTextur(form, farbe), size: KML_SYM_PX * renderer.getPixelRatio(),
         sizeAttenuation: false, transparent: true, alphaTest: 0.05, depthTest: false, depthWrite: false });
+      mat.onBeforeCompile = kmlSymTiefe;
       const pk = new THREE.Points(geo, mat);
       pk.renderOrder = 6;
       pk.frustumCulled = false;
@@ -2426,7 +2503,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     kmlWahl.querySelectorAll('[data-kmlfarbe]').forEach(b => b.addEventListener('click', () => setzen(b.dataset.kmlfarbe, 'farbe')));
     kmlWahl.querySelectorAll('[data-kmlform]').forEach(b => b.addEventListener('click', () => setzen(b.dataset.kmlform, 'symbol')));
   }
-  if (info.kmlStil) langDruck(kmlKnopf, () => { kmlWahl.hidden = !kmlWahl.hidden; if (!kmlWahl.hidden) kmlWahlBauen(); });
+  if (info.kmlStil) langDruck(kmlKnopf, () => { const auf = kmlWahl.hidden; wahlenZu(); kmlWahl.hidden = !auf; if (auf) kmlWahlBauen(); });
   else kmlKnopf.querySelector('.ifg-wahl-zeichen').remove();
   const kmlBreiteZeile = $('.lz-kml-breite'), kmlBreiteRegler = $('.lz-kml-breite-regler'), kmlBreiteWert = $('.lz-kml-breite-wert');
   const kmlBreite = () => Number(kmlBreiteRegler.value);
@@ -3989,6 +4066,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if ((geb && geb.gruppe.visible) || (baeume && baeume.gruppe.visible) || (sockel && sockel.visible)) renderer.render(gebSzene, kamera);
     if (effekte.linien) renderer.render(linienSzene, kamera);
     boxKlippen();
+    /* KML-Punkte hinter oder unter der Geländefläche (30.11.2026 gewünscht): erst blass ohne Tiefentest,
+     * darüber wie gewohnt — so sieht man, dass da etwas liegt, und was frei liegt, bleibt kräftig. */
+    if (gelTiefe && kmlAufl && kmlAufl.gruppe.visible && kmlAufl.punkte) {
+      const mats = kmlAufl.symGruppe.children.map(o => o.material);
+      kmlTiefe.bildH.value = renderer.getDrawingBufferSize(kmlTiefe.groesse).y;
+      kmlTiefe.halb.value = KML_SYM_PX * renderer.getPixelRatio() * 0.6;
+      for (const m of mats) { m.depthTest = false; m.opacity = 0.35; }
+      renderer.render(kmlAufl.symGruppe, kamera);
+      for (const m of mats) { m.depthTest = true; m.opacity = 1; }
+    }
     renderer.render(auflSzene, kamera);
     renderer.render(messSzene, kamera);
     renderer.autoClear = true;

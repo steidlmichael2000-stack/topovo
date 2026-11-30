@@ -215,11 +215,11 @@ const TOUR_SCHRITTE = [
     nachher: () => closeSheet()
   },
   {
-    titel: 'Ansicht und eigener WMS',
+    titel: 'Ansicht und eigener Layer',
     get text() {
       return 'Unter „Ansicht“: hell, dunkel oder wie das Gerät. ' +
-        'Unter „' + (SEITENLEISTE.matches ? 'WMS' : 'Eigener WMS-Layer') + '“ lässt sich ein beliebiger ' +
-        'WMS-Dienst über die Karte legen, mit Deckkraft und Anmeldung für geschützte Dienste.';
+        'Unter „' + (SEITENLEISTE.matches ? 'Layer' : 'Eigener Layer') + '“ lässt sich ein beliebiger ' +
+        'WMS-, WMTS- oder XYZ-Dienst über die Karte legen, mit Deckkraft und Anmeldung für geschützte Dienste.';
     },
     // Der WMS-Abschnitt bleibt zu: aufgeklappt reicht er über den Schirm hinaus
     ziel: () => [tourSichtbar('#sheet [data-sec="ansicht"]'), tourSichtbar('#sheet [data-sec="wms"] > summary')].filter(Boolean),

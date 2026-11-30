@@ -2733,3 +2733,34 @@ body { font-variant-numeric: tabular-nums; }
 
 /* Symbole vor den Knöpfen der Sprechblasen (17.11.2026 gewünscht) */
 .kml-km[data-ik]::before { vertical-align: -3px; }
+
+/* Laserviewer am Handy (30.11.2026 gewünscht) ----------------------------------------------
+ * Limitbox: der Dialog unten über die Breite, die runden Knöpfe darüber treten so lange zurück
+ * (× im Dialog beendet die Box). Tafeln mittig. Regen-Knöpfe unten deckend — mit 22 % Signalfarbe
+ * bzw. 8 % Weiß sah man durch sie hindurch, gesperrt wurden sie fast unsichtbar. */
+@media (max-width: 1009.98px) {
+  .box-offen .lz-box-dialog {
+    left: var(--gap); right: var(--gap); bottom: calc(var(--gap) + var(--sa-unten));
+    width: auto; max-width: 420px; margin: 0 auto;
+    max-height: calc(100% - 2 * var(--gap) - 52px - var(--sa-oben) - var(--sa-unten)); overflow: auto;
+  }
+  .box-offen .lz-box-dialog:not([hidden]) { animation: von-unten .24s var(--auf); }
+  .box-offen .lz-messen, .box-offen .lz-regen-knopf, .box-offen .lz-ort, .box-offen .lz-heim,
+  .box-offen .lz-box-knopf, .box-offen .lz-regen-leiste { display: none; }
+  .lz-tafel, .lz-regen-tafel { left: 0; right: 0; margin-inline: auto; }
+  .lz-regen-leiste .lz-regen-knoepfe button:not(.lz-regen-los) { background: rgba(26, 29, 38, .92); }
+  .lz-regen-leiste .lz-regen-knoepfe .lz-regen-los { background: color-mix(in srgb, var(--accent) 26%, rgba(18, 20, 28, .94)); }
+  .lz-regen-leiste .lz-regen-knoepfe button:disabled { opacity: 1; color: var(--muted-2); }
+}
+
+/* Handy quer (30.11.2026 gewünscht): Die Suche rückt ganz nach oben zwischen Uhr und Symbole der
+ * Statusleiste und wird schmäler; Leisten unten (Laserpunkte, Ergebnis …) rollen, statt über den
+ * Rand zu ragen. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1009px) {
+  .bar-top { margin-top: 6px; width: min(440px, calc(100% - 2 * 150px)); }
+  .bar-bottom, .bar-ziel {
+    max-height: calc(100dvh - 54px - 6px - 30px - 14px - var(--sa-unten));
+    overflow-y: auto; overscroll-behavior: contain;
+  }
+  .sheet { max-height: calc(100dvh - 54px - 6px - 30px - 12px - var(--sa-unten)); }
+}
