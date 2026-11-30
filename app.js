@@ -2171,7 +2171,7 @@ const BVV_QUELLE = `Parzellen: <a href="https://www.geodaten.bayern.de/">Bayeris
  * „CC-BY“; die Fassung 4.0 steht in der Verfügung des Landesamts vom 22.05.2024
  * (gilt ab 09.06.2024 für alle offenen Geobasisdaten und Dienste). Das DOP20 nennt nur
  * die Länder, die gerade im Bild sind (dopQuelleErneuern), das Relief kommt
- * immer aus Bayern und BW. */
+ * immer aus Bayern, BW, Tschechien und Österreich. */
 const JAHR = new Date().getFullYear();
 // Grober Rahmen Tschechiens, für Parzellen und Höhe (die Grenze selbst in laender-grenzen.json)
 const CZ_RAHMEN = { s: 48.55, n: 51.06, w: 12.09, o: 18.86 };
@@ -2202,7 +2202,7 @@ const LAND_URHEBER = {
  * mehreren Diensten zusammen (dopMaske) — dann ist es eine Bearbeitung. */
 const landQuelle = (was, laender, bearbeitet = false) =>
   `${was}: ${laender.map(l => LAND_URHEBER[l]).join(', ')}${bearbeitet ? ', bearbeitet' : ''}`;
-const RELIEF_QUELLE = landQuelle('Relief', ['by', 'bw', 'cz'], true);
+const RELIEF_QUELLE = landQuelle('Relief', ['by', 'bw', 'cz', 'at'], true);
 
 /* Die Bilder für MapLibre — dieselben Dienste und Grenzen wie die Leaflet-
  * Ebenen in initMap. DOP20 und Relief kommen über das Protokoll land:// aus
@@ -3078,9 +3078,24 @@ const LAND_WMS = {
      * schwarz (BGCOLOR übergeht er), das hielte dopKachel für Bild — deshalb PNG
      * mit Durchsicht, dopPixel legt es auf Weiß. */
     cz: 'https://ags.cuzk.gov.cz/arcgis2/services/dmr5g/ImageServer/WMSServer' + LAND_WMS_TEIL +
-      'dmr5g:GrayscaleHillshade&FORMAT=image/png&TRANSPARENT=TRUE'
+      'dmr5g:GrayscaleHillshade&FORMAT=image/png&TRANSPARENT=TRUE',
+    /* Österreich: Geländeschummerung von basemap.at, Kacheln wie das Orthofoto, aber nur
+     * bis Zoomstufe 17 (LAND_XYZ_MAX; 18 gibt 404). Reicht grob nach Bayern hinein. */
+    at: 'https://mapsneu.wien.gv.at/basemap/bmapgelaende/grau/google3857/{z}/{y}/{x}.jpeg'
   }
 };
+/* Höchste Zoomstufe eines Kacheldienstes, wo sie unter der der Ebene (BVV_NATIV) liegt:
+ * darüber schneidet dopLandBlob die Kachel aus der Stufe darunter und vergrößert sie. */
+const LAND_XYZ_MAX = { relief: { at: 17 } };
+/* Die Schummerung von basemap.at ist sehr hell: In der Ebene liegen über 80 % der
+ * Bildpunkte über DOP_FAST_LEER und galten als „leer“ — an der Grenze kam dort das
+ * bayerische Relief durch, fleckig (30.11.2026). Mit diesem Faktor bleibt sie darunter
+ * und kommt dem Ton des BVV-Reliefs näher. Weiß (404, außerhalb) bleibt weiß. */
+const LAND_TON = { relief: { at: 0.86 } };
+/* Länder, deren Dienst über die Grenze hinaus echte Bilder liefert: Sie zählen nur in
+ * ihrer eigenen Maske, nie als Füllung außerhalb (sonst zackiger Rand nach Italien,
+ * in die Schweiz …). */
+const LAND_NUR_INNEN = new Set(['at']);
 let laenderGrenzen = null;   // Promise: Land → { ringe: [{ p: UTM e,n,…, g: lat,lon,…, bb }], bb (UTM), gb (lat, lon) }
 
 function laenderGrenzenHolen() {
@@ -3178,12 +3193,12 @@ const dopGeteilt = (land, z, y) => dopFaktor(land, z, y) > LAND_GROESSE_MAX;
  *  nächsten Zoomstufe, je zu zweit, damit nicht vier Bilder mit 4096 Bildpunkten
  *  zugleich im Speicher liegen. */
 async function dopLandPixel(art, land, z, x, y, signal) {
-  if (!dopGeteilt(land, z, y)) return dopPixel(await dopBild(dopUrl(art, land, z, x, y), signal));
+  if (!dopGeteilt(land, z, y)) return dopPixel(await dopLandBlob(art, land, z, x, y, signal));
   const c = new OffscreenCanvas(256, 256), g = c.getContext('2d', { willReadFrequently: true });
   g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);   // durchsichtige PNG (Relief CZ) gelten als leer
   for (const dy of [0, 1]) {
     await Promise.all([0, 1].map(async dx => {
-      const blob = await dopBild(dopUrl(art, land, z + 1, 2 * x + dx, 2 * y + dy), signal);
+      const blob = await dopLandBlob(art, land, z + 1, 2 * x + dx, 2 * y + dy, signal);
       const bild = await dopBitmap(blob, 128);
       g.drawImage(bild, dx * 128, dy * 128, 128, 128);
       bild.close();
@@ -3202,6 +3217,28 @@ function dopUrl(art, land, z, x, y) {
   const bbox = [x * s - R, R - (y + 1) * s, (x + 1) * s - R, R - y * s].map(v => v.toFixed(3)).join(',');
   const format = dienst.includes('&FORMAT=') ? '' : '&FORMAT=image/jpeg';
   return `${dienst}&WIDTH=${px}&HEIGHT=${px}${format}&BBOX=${bbox}`;
+}
+
+/** Das Bild eines Landes für eine Kachel. Hat ein Kacheldienst die Stufe nicht
+ *  (LAND_XYZ_MAX), wird der passende Teil der höchsten Stufe vergrößert. */
+async function dopLandBlob(art, land, z, x, y, signal) {
+  const max = LAND_XYZ_MAX[art]?.[land], ton = LAND_TON[art]?.[land];
+  const ueber = max != null && z > max;
+  if (!ueber && !ton) return dopBild(dopUrl(art, land, z, x, y), signal);
+  const d = ueber ? z - max : 0, n = 2 ** d, teil = 256 / n;
+  const blob = await dopBild(dopUrl(art, land, z - d, x >> d, y >> d), signal);
+  if (blob === await dopWeissHolen()) return blob;   // außerhalb: bleibt weiß, also leer
+  const bild = await createImageBitmap(blob);
+  const c = new OffscreenCanvas(256, 256), g = c.getContext('2d', { willReadFrequently: !!ton });
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(bild, (x % n) * teil, (y % n) * teil, teil, teil, 0, 0, 256, 256);
+  bild.close();
+  if (ton) {
+    const b = g.getImageData(0, 0, 256, 256), a = b.data;
+    for (let i = 0; i < a.length; i += 4) { a[i] *= ton; a[i + 1] *= ton; a[i + 2] *= ton; }
+    g.putImageData(b, 0, 0);
+  }
+  return c.convertToBlob({ type: 'image/jpeg', quality: 0.9 });
 }
 
 /* Ein WMS meldet Fehler mit Status 200 und XML statt Bild. Sachsen-Anhalt
@@ -3406,7 +3443,7 @@ async function dopKachel(art, z, x, y, signal) {
     const land = laender[0];
     // Größer abgefragt (dopGroesse) geht sie durch dopPixel, damit die Kachel 256 px bleibt
     const gross = dopGroesse(land, z, y) > 256;
-    const blob = dopGeteilt(land, z, y) ? null : await dopBild(dopUrl(art, land, z, x, y), signal);
+    const blob = dopGeteilt(land, z, y) ? null : await dopLandBlob(art, land, z, x, y, signal);
     if (blob && !umfeld.length && !gross) return blob;
     eigen = blob ? await dopPixel(blob) : await dopLandPixel(art, land, z, x, y, signal);
     const loch = dopLeerAnteil(eigen.data) > DOP_LOCH_ANTEIL;
@@ -3428,6 +3465,8 @@ async function dopKachel(art, z, x, y, signal) {
   const aus = bilder.find(Boolean);
   if (!aus) throw new Error('Luftbild: kein Dienst erreichbar');
   const daten = bilder.map(b => b && b.data), a = aus.data;
+  // Als Füllung außerhalb der eigenen Maske nur Dienste, die an ihrer Grenze aufhören
+  const fuellt = alle.map(l => !LAND_NUR_INNEN.has(l));
   // Strenger als dopLeer: Der Saum am weißen Rand der Dienste liegt knapp unter 250
   const fastLeer = (d, i) => !d || (d[i] >= DOP_FAST_LEER && d[i + 1] >= DOP_FAST_LEER && d[i + 2] >= DOP_FAST_LEER);
   let durchsichtig = false;
@@ -3441,13 +3480,13 @@ async function dopKachel(art, z, x, y, signal) {
        * eigenen Rand mischt jeder Dienst beim Verkleinern sein Bild mit dem
        * Weiß dahinter, weit herausgezoomt stand sonst ein heller Strich auf
        * jeder Landesgrenze. */
-      quelle = !fastLeer(daten[zust], i) ? zust : daten.findIndex(d => !fastLeer(d, i));
+      quelle = !fastLeer(daten[zust], i) ? zust : daten.findIndex((d, k) => fuellt[k] && !fastLeer(d, i));
       /* Fiel der Dienst des Landes aus, bleibt seine Fläche durchsichtig: Die
        * Nachbarn sind dort weiß, und eine weiße Fläche sah aus wie ein Fehler
        * im Bild statt wie ein fehlendes (SH und ST unter localhost). */
       if (quelle < 0 && daten[zust]) { quelle = zust; luecke.push(i); }
     } else {
-      quelle = daten.findIndex(d => !fastLeer(d, i));
+      quelle = daten.findIndex((d, k) => fuellt[k] && !fastLeer(d, i));
     }
     const d = quelle >= 0 ? daten[quelle] : null;
     if (d && d !== a) { a[i] = d[i]; a[i + 1] = d[i + 1]; a[i + 2] = d[i + 2]; }
@@ -6650,7 +6689,7 @@ function kmlListe() {
     const zahl = gezeigt === a.objekte.length
       ? nfM.format(a.objekte.length) + ' Objekte'
       : nfM.format(gezeigt) + ' von ' + nfM.format(a.objekte.length) + ' Objekten';
-    const unter = [zahl, kmlGroesse(a.groesse), a.titel].filter(Boolean).join(' · ');
+    const unter = [a.sichtbar ? null : 'ausgeblendet', zahl, kmlGroesse(a.groesse), a.titel].filter(Boolean).join(' · ');
     const form = a.symbol || 'kreis';
     const felder = kmlFelder(a);
     const autoMoeglich = kmlAutoFeld(a) != null;
@@ -6672,8 +6711,9 @@ function kmlListe() {
           ${kmlSymbolSvg(zeigeSymbol, esc(zeigeFarbe), true)}
         </button>
         <button class="kml-tog${a.sichtbar ? ' is-on' : ''}" type="button" data-ktog="${i}"
-                aria-pressed="${a.sichtbar ? 'true' : 'false'}">
+                aria-pressed="${a.sichtbar ? 'true' : 'false'}" title="${a.sichtbar ? 'Tippen zum Ausblenden' : 'Tippen zum Einblenden'}">
           <span class="kml-txt"><span class="kml-nm" title="${esc(a.name)}">${esc(a.name).replace(/([_.-])/g, '$1<wbr>')}</span><small>${esc(unter)}</small></span>
+          <span class="kml-auge" data-ik="${a.sichtbar ? 'auge' : 'auge-zu'}" aria-hidden="true"></span>
         </button>
         <button class="kml-ic" type="button" data-kzoom="${i}" aria-label="Auf ${esc(a.name)} zoomen">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4H4v5M15 4h5v5M15 20h5v-5M9 20H4v-5"/></svg>
