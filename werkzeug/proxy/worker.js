@@ -118,6 +118,29 @@ async function webcams(url, env, cors) {
     ...cors, 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'public, max-age=300' } });
 }
 
+/* Seit 30.11.2026 das DOP20 Sachsen-Anhalt: Das Geodatenportal schickt bei jeder Anfrage mit
+ * Origin zwei Access-Control-Allow-Origin-Zeilen („*“ und die Herkunft) — das lehnt jeder
+ * Browser ab, auch unter https. Der Worker holt das Bild ohne Origin und hängt eine Zeile an.
+ * Eng gefasst: fester Dienst und fester Layer, von der Anfrage nur BBOX (EPSG:3857), Größe, Format.
+ *
+ *   GET /dop-st?BBOX=x0,y0,x1,y1&WIDTH=256&HEIGHT=256&FORMAT=image/jpeg */
+const DOP_ST = 'https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest' +
+  '?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0&STYLES=&CRS=EPSG:3857&LAYERS=lsa_lvermgeo_dop20_2';
+const ZAHL = /^-?\d+(\.\d+)?$/;
+
+async function dopSt(url, cors) {
+  const q = url.searchParams, bbox = (q.get('BBOX') || '').split(',');
+  const w = Number(q.get('WIDTH')), h = Number(q.get('HEIGHT')), format = q.get('FORMAT') || 'image/jpeg';
+  if (bbox.length !== 4 || !bbox.every(v => ZAHL.test(v)) || !(w >= 1 && w <= 4096) || !(h >= 1 && h <= 4096)
+      || (format !== 'image/jpeg' && format !== 'image/png')) {
+    return new Response('BBOX, WIDTH, HEIGHT oder FORMAT ungültig', { status: 400, headers: cors });
+  }
+  const ziel = `${DOP_ST}&BBOX=${bbox.join(',')}&WIDTH=${w}&HEIGHT=${h}&FORMAT=${format}`;
+  const quelle = await fetch(ziel, { cf: { cacheTtl: 86400, cacheEverything: true } });
+  return new Response(quelle.body, { status: quelle.status, headers: {
+    ...cors, 'Content-Type': quelle.headers.get('Content-Type') || format, 'Cache-Control': 'public, max-age=86400' } });
+}
+
 const LOKAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;
 
 const DURCHREICHEN = ['Content-Type', 'Content-Length', 'Content-Range', 'Accept-Ranges', 'ETag', 'Last-Modified'];
@@ -157,6 +180,12 @@ export default {
       const warte = zuViel('sonst', request.headers.get('CF-Connecting-IP') || 'lokal', Date.now());
       if (warte) return new Response('Zu viele Abfragen — bitte später noch einmal.', { status: 429, headers: { ...cors, 'Retry-After': String(warte) } });
       return webcams(adresse, env, cors);
+    }
+    if (adresse.pathname === '/dop-st') {
+      if (request.method !== 'GET') return new Response(null, { status: 405, headers: { ...cors, Allow: 'GET, OPTIONS' } });
+      const warte = zuViel('sonst', request.headers.get('CF-Connecting-IP') || 'lokal', Date.now());
+      if (warte) return new Response('Zu viele Abfragen — bitte später noch einmal.', { status: 429, headers: { ...cors, 'Retry-After': String(warte) } });
+      return dopSt(adresse, cors);
     }
 
     const t = PFAD.exec(adresse.pathname);

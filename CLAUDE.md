@@ -105,8 +105,11 @@ im 300-m-Saum je Bildpunkt per `dopMaske`, (fast) weiße Bildpunkte von einem an
 durchsichtig (dann PNG). Ein ausfallender Dienst lässt nur seinen Teil leer. Weit draußen fragen
 Länder mit Maßstabsgrenze größer ab (`LAND_MASSSTAB_MAX`: BY, TH, MV; bis 4096 px, darüber vier
 Teile der nächsten Stufe in `dopLandPixel` — M-V auf Stufe 6). Die Quellenangabe des DOP20
-setzt `dopQuelleErneuern` nach den Ländern im Ausschnitt. SH und ST geben CORS nur für https frei —
-unter localhost fehlen sie, auf github.io nicht. Nicht auf „PNG obendrauf" zurückbauen: Das
+setzt `dopQuelleErneuern` nach den Ländern im Ausschnitt. SH gibt CORS nur für https frei —
+unter localhost fehlt es, auf github.io nicht. **Sachsen-Anhalt kommt seit 30.11.2026 über den Worker**
+(`/dop-st`, nur BBOX/Größe/Format, Dienst und Layer fest): Das Geodatenportal schickt bei jeder Anfrage mit
+Origin zwei `Access-Control-Allow-Origin`-Zeilen (`*` und die Herkunft), das lehnt jeder Browser ab.
+Repariert das Land das, kann `LAND_WMS.dop.st` wieder direkt gehen. Nicht auf „PNG obendrauf" zurückbauen: Das
 LGL-Relief reicht deckend über die Grenze und hat Löcher (Ulm-Wiblingen).
 Parzellen sind eine `ParzGruppe` aus drei `ParzWms` (BVV; LGL-Flurstücke; LGL-Gebäude mit
 `fuellungWeg` und 1024er-Kacheln, weil der Dienst je Abfrage ~2,3 s braucht), je mit `bounds` des Landes.

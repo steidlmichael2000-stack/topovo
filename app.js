@@ -2176,6 +2176,9 @@ const JAHR = new Date().getFullYear();
 // Grober Rahmen Tschechiens, für Parzellen und Höhe (die Grenze selbst in laender-grenzen.json)
 const CZ_RAHMEN = { s: 48.55, n: 51.06, w: 12.09, o: 18.86 };
 const inCzRahmen = (lat, lon) => lat >= CZ_RAHMEN.s && lat <= CZ_RAHMEN.n && lon >= CZ_RAHMEN.w && lon <= CZ_RAHMEN.o;
+// Grober Rahmen Österreichs, nur für Hinweise (Luftbild und Relief schneidet die Grenze in laender-grenzen.json)
+const AT_RAHMEN = { s: 46.37, n: 49.02, w: 9.53, o: 17.16 };
+const inAtRahmen = (lat, lon) => lat >= AT_RAHMEN.s && lat <= AT_RAHMEN.n && lon >= AT_RAHMEN.w && lon <= AT_RAHMEN.o;
 const LAND_URHEBER = {
   by: `<a href="https://www.geodaten.bayern.de/">Bayerische Vermessungsverwaltung</a> (${CC_BY})`,
   bw: `<a href="https://www.lgl-bw.de/">LGL-BW</a> (${JAHR}, ${DL_BY})`,
@@ -2987,7 +2990,7 @@ function parzPunkteWeg(d, w, h) {
 
 /* ===================== DOP20 aus allen Ländern, Relief aus zweien =====================
  *
- * „DOP20" zeigt die Orthophotos aller 16 Länder, „Relief" nur Bayern (BVV) und
+ * „DOP20" zeigt die Orthophotos aller 16 Länder (dazu CZ und AT), „Relief" Bayern (BVV), CZ, AT und
  * Baden-Württemberg (LGL; das Relief dort ist die Schummerung aus dem DGM025,
  * dunkler und flacher als das bayerische Schräglicht — einen Dienst aus dem
  * DGM1 gibt es nicht mehr, WMS_LGL-BW_ATKIS_DGM_1_Schummerung antwortet mit
@@ -3054,7 +3057,10 @@ const LAND_WMS = {
     sl: 'https://geoportal.saarland.de/freewms/dop2023' + LAND_WMS_TEIL + 'sl_dop20_rgb',
     th: 'https://www.geoproxy.geoportal-th.de/geoproxy/services/DOP' + LAND_WMS_TEIL + 'th_dop',
     sn: 'https://geodienste.sachsen.de/wms_geosn_dop-rgb/guest' + LAND_WMS_TEIL + 'sn_dop_020',
-    st: 'https://www.geodatenportal.sachsen-anhalt.de/wss/service/ST_LVermGeo_DOP_WMS_OpenData/guest' + LAND_WMS_TEIL + 'lsa_lvermgeo_dop20_2',
+    /* Sachsen-Anhalt über den Worker (seit 30.11.2026): Das Geodatenportal schickt zwei
+     * Access-Control-Allow-Origin-Zeilen, das lehnt jeder Browser ab. Der Worker nimmt nur
+     * BBOX, Größe und Format (Dienst und Layer stehen dort fest), der Rest hier stört nicht. */
+    st: HOEHEN.proxy + '/dop-st' + LAND_WMS_TEIL + 'lsa_lvermgeo_dop20_2',
     bb: 'https://isk.geobasis-bb.de/mapproxy/dop20c/service/wms' + LAND_WMS_TEIL + 'bebb_dop20c',
     be: 'https://gdi.berlin.de/services/wms/truedop_2024' + LAND_WMS_TEIL + 'truedop_2024',
     mv: 'https://www.geodaten-mv.de/dienste/adv_dop' + LAND_WMS_TEIL + 'mv_dop',
@@ -3783,8 +3789,9 @@ function setBase(which, still = false) {
 
   // Die Rahmen sind grob; wo sie nicht greifen, bleibt der Grund sicher leer
   const c = map.getCenter();
-  if (!still && which === 'relief' && ausserhalbBayerns() && !inLandRahmen('bw', c.lat, c.lng) && !inCzRahmen(c.lat, c.lng)) {
-    toast('Das Relief gibt es für Bayern, Baden-Württemberg und Tschechien — hier bleibt der Grund weiß.');
+  if (!still && which === 'relief' && ausserhalbBayerns() && !inLandRahmen('bw', c.lat, c.lng) && !inCzRahmen(c.lat, c.lng)
+      && !inAtRahmen(c.lat, c.lng)) {
+    toast('Das Relief gibt es für Bayern, Baden-Württemberg, Tschechien und Österreich — hier bleibt der Grund weiß.');
   }
   if (!still && which === 'dop' && !(c.lat >= DEUTSCHLAND.s && c.lat <= DEUTSCHLAND.n && c.lng >= DEUTSCHLAND.w && c.lng <= DEUTSCHLAND.o) && !inCzRahmen(c.lat, c.lng)) {
     toast('Das Luftbild kommt von den Vermessungsämtern der Länder und gibt es für Deutschland und Tschechien.');
