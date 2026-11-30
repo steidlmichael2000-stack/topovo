@@ -191,6 +191,7 @@ Bezahlstufe (9.990 €/Jahr) kommt nicht in Frage.
 **Als Kartenauflage** `cam` (Knopf `#camBtn` neben Regenradar, in `AUFLAGEN`): ab Zoomstufe `CAM_AB` (9) fragt
 `camNachladen` bei `moveend` um die Kartenmitte (Umkreis halbe Diagonale, höchstens 50 km; Windy gibt je Abfrage die
 30 nächsten), Symbole bleiben stehen und sammeln sich beim Verschieben; abgedeckte Ansichten fragen nicht neu.
+`camSichtbar` zeigt je 40 × 40 px höchstens ein Symbol (30.11.2026, weit draußen lagen sie als Stapel über den Ortsnamen).
 `camBlase` holt die Bildadresse neu, wenn die Abfrage älter als `CAM_FRISCH_MS` ist. Windy-Vermerk als Attribution
 der Gruppe. Sprechblasen halten seit 20.11.2026 links `seitenBreite()` frei (vorher öffneten sie am Desktop unter der Leiste).
 **Player in der App** (`camSpielerAuf`, `#camSpieler`): Tipp auf Bild oder „Zeitraffer ansehen“ bettet `player.day`
@@ -452,8 +453,10 @@ umbauen — das lieferte je nach Zellgröße verschieden viele Punkte (README).
 
 ## Menü (Einstellungen), Oktober 2026
 
-- Reihenfolge: Karte, Wetter, KML, **Ansicht**, Eigener WMS-Layer, Hinweise (Ansicht über WMS
-  ausdrücklich so gewünscht). Alle Knöpfe im Menü sind `.seg-btn` — die großen `.btn` gibt es
+- Reihenfolge: Karte, Wetter, KML, Eigener WMS-Layer, Hinweise. **Seit 30.11.2026 kein Abschnitt „Ansicht“
+  mehr:** Automatisch/Hell/Dunkel stehen als „Erscheinungsbild“ (`#themaZeile`) unten in „Karte“, vor der
+  Erklärung — der eigene Abschnitt belegte für drei Knöpfe einen Platz in der Symbolspalte. Ein gemerkter
+  Abschnitt `ansicht` wird in `sichtMenueWieder` zu `karte`. Alle Knöpfe im Menü sind `.seg-btn` — die großen `.btn` gibt es
   nicht mehr; Regler zeigen ihren Wert (`.slider-val`).
 - **Bei offenem Menü treten die Leisten unten zurück** (`body.menue-offen`, `openSheet`/`closeSheet`,
   `updateBH` rechnet sie dann nicht mit). Standort-, Mess- und Absteckknopf schließen das Menü.
@@ -503,6 +506,10 @@ bündig mit der Außenkante des Suchfelds (74), optisch mittig (Mitte zwischen V
 auf 32). Darunter 16 px, dann Suche und Spaltenknöpfe (alle 52 × 52) ab `--marke-h` 74. Zugeklappt bleibt der
 Name stehen, mit Hof in `--bg`. Nachgemessen per Bildschirmfoto im kopflosen Firefox.
 
+**Tablet hochkant** (600–1009 px breit, hochkant, 30.11.2026): wie Handy quer — Knopfsäule ins Eck, Leisten
+mittig höchstens 520 px (vorher 640 px, „Google Maps“ allein fast 400 px breit), Messmenü über der Leiste.
+**Profil am Handy quer** (30.11.2026): `#profOben` als Raster, Diagramm links, Regler rechts, Sprungreihe darunter;
+Diagramm höchstens `PROF_PLOT_MAX_QUER` (110 px, `profPlotMax`) — sonst rollte die Leiste und deckte die Stelle zu.
 **Handy quer** (unter 1010 px breit, höchstens 500 px hoch, 05.11.2026): Knopfsäule ins Eck unten rechts
 (`--saeule`, `--grund` wie ab 1010 px), Leisten beidseits um die Säule schmaler, Messmenü über der Leiste.
 Vorher rutschte die Säule über einer offenen Leiste unter die Suchzeile. Der Block steht am Ende von
@@ -619,7 +626,7 @@ wiederholt Netzfehler zusätzlich zweimal. Nicht entfernen: der Fehler zeigt sic
 
 ## Laserpunkte in 3D (`laser…`, November 2026)
 
-Eigener Einstieg (seit 04.11.2026, so gewünscht — nicht im Messmenü): am Handy der runde Knopf `#mapLaserBtn` über dem Messen (Abstecken und Nord eine Stufe höher), am Desktop das Feld „Laser“ `#laserSchieneBtn` in der Symbolspalte unter „Profil“ (Spalte seit 04.11.2026: Suche, Karte, Profil, Laser, Wetter, KML, WMS, Ansicht, unten Hinweise) (`laserStart`, `laserLeiste` in `app.js`), entpackt in `laser-werk.js`,
+Eigener Einstieg (seit 04.11.2026, so gewünscht — nicht im Messmenü): am Handy der runde Knopf `#mapLaserBtn` über dem Messen (Abstecken und Nord eine Stufe höher), am Desktop das Feld „Laser“ `#laserSchieneBtn` in der Symbolspalte unter „Profil“ (Spalte: Suche, Karte, Profil, Mappe, Laser, Wetter, KML, Layer, unten Hinweise; „Ansicht“ seit 30.11.2026 in „Karte“) (`laserStart`, `laserLeiste` in `app.js`), entpackt in `laser-werk.js`,
 angezeigt in `laser.js` (Modul, three.js aus `vendor/three/`, laz-perf aus `vendor/copc/`). Einzelheiten
 und Messwerte in der README (*Laserpunkte in 3D*).
 
@@ -882,6 +889,16 @@ Einzelheiten in `android/README.md`. Für die Seite heißt das: **Ränder nur ü
 `navigator.share` laufen in der App über die Brücke in `app.js` (Block `window.TopovoAndroid` oben); wer neue Downloads
 baut, nimmt diesen Weg (Link mit `download` klicken), sonst kommt in der App nichts an. Signierschlüssel liegt außerhalb
 des Repos (`~/.local/share/topovo-android/`).
+**30.11.2026 am Xiaomi gemessen (Drehen mit KML):** 500 KML-Symbole drehten mit 4 Bilder/s (ohne KML 50), weil
+leaflet-rotate jeden Marker je Schritt neu setzt und `translate3d` jedes zur eigenen Grafikebene macht. Jetzt: `kmlIconPane`
+positioniert 2D (Hülle um `L.DomUtil.setPosition` in initMap), und während einer Drehung folgt die ganze Ebene als Block
+(`kmlDrehBinden`, Ähnlichkeitsabbildung aus zwei Bezugspunkten, auch bei Schieben/Zoomen in derselben Geste), am Ende einmal
+neu gesetzt — 25–31 Bilder/s. **Ende ohne CSS-Übergang** (`.ohne-uebergang`): Beim Loslassen rastet Leaflet den Zoom
+animiert ein; das Aufheben des Blocks wirkte sofort, die Symbole glitten aber hinterher (11 px Sprung, vom Nutzer „schon
+immer“ gesehen). Bildgenau gemessen mit Referenznadeln (Werkzeug im Scratchpad, Touch über CDP `Input.dispatchTouchEvent`):
+Drehen+Zoomen+Schieben mit Zittern ≤ 1,3 px in der Geste, ≤ 1,1 px beim Loslassen, Linien ≤ 1 px. **KML-Linien nicht auf Canvas umstellen:**
+schneller (40 statt 19), aber mitten in der Geste weit neben den Punkten; SVG bleibt genau. Offen: schwarze Ecken während
+langer Drehgesten (Kacheln kommen erst danach, `drehRuhe`).
 **17.11.2026 am Gerät gefunden:** (1) Viele KML/DXF-Punkte als einzelne Symbole ließen den WebView abstürzen (SIGSEGV in
 `drawVk`, Vulkan) — ab `KML_PUNKTE_DICHT` zeigt `kmlPunkteSichtbar` nur die im Bild, je Feld einen, höchstens 500. (2) Die
 CSP verbietet `fetch('blob:…')`; die Brücke merkt sich Blobs deshalb in `URL.createObjectURL` (Android-Block in app.js).

@@ -1485,6 +1485,10 @@ input[type="range"] { min-width: 0; }
   font: inherit; font-size: .74rem; font-weight: 600; cursor: pointer;
 }
 .prof-art button + button { border-left: 1px solid var(--line); }
+/* Außenecken mitrunden: Der Ring des gewählten Knopfs ist ein innerer Schatten und wurde an der
+ * runden Fassung (overflow: hidden) sonst eckig abgeschnitten */
+.prof-art button:first-child { border-radius: var(--r-knopf) 0 0 var(--r-knopf); }
+.prof-art button:last-child { border-radius: 0 var(--r-knopf) var(--r-knopf) 0; }
 .prof-art button.is-on { background: var(--accent-flaeche); color: var(--accent-ink); }
 /* Teilen als PDF, rechts im Kopf vor dem Schließkreuz */
 .prof-teilen {
@@ -2787,3 +2791,27 @@ body { font-variant-numeric: tabular-nums; }
 @media (max-width: 1009px) and (orientation: portrait) {
   .bar-top { margin-top: calc(4px + var(--sa-oben)); }
 }
+
+/* Tablet hochkant (600–1009 px breit, 30.11.2026): Die Leisten standen 640 px breit mitten im
+ * Bild, der Knopf „Google Maps“ allein fast 400 px. Wie beim Handy quer: Knopfsäule ins Eck
+ * unten rechts, Leisten mittig und schmaler, so dass sie die Säule nicht berühren. */
+@media (min-width: 600px) and (max-width: 1009px) and (orientation: portrait) {
+  :root { --saeule: var(--gap); --grund: 6px; }
+  .bar, .quellen, .live, .radar, .sheet { width: min(520px, calc(100% - 2 * (42px + 2 * var(--gap)))); }
+  /* Das Messmenü steht wie beim Handy quer über einer offenen Leiste */
+  .mess-menue { z-index: 510; }
+}
+
+/* Profil am Handy quer (30.11.2026): Diagramm und Regler nebeneinander statt untereinander — die
+ * Leiste rollte sonst und deckte fast die ganze Karte samt der gesuchten Stelle zu. */
+@media (orientation: landscape) and (max-height: 500px) and (max-width: 1009px) {
+  #profOben { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr); column-gap: 14px; align-items: center; }
+  #profOben > * { grid-column: 1 / -1; }
+  #profOben > .prof-bild { grid-column: 1; }
+  #profOben > .prof-regler { grid-column: 2; margin-top: 6px; padding-top: 0; border-top: 0; }
+  /* „+1,7 MB“ passt neben „Oberfläche“ nicht in die halbe Breite und wurde abgeschnitten */
+  #profOben .prof-ebenen small { display: none; }
+}
+
+/* KML-Symbole beim Ende einer Drehung ohne Übergang neu setzen (kmlDrehBinden in app.js) */
+.ohne-uebergang .leaflet-marker-icon { transition: none !important; }

@@ -560,6 +560,13 @@ async function resolvePoint(ref, km) {
 
   const e = await coverage(ref, km);
   if (!e.sorted.length) {
+    /* InfraGO kennt die Strecke, nur den Kilometer nicht: dann den Bereich nennen
+     * statt „keine Steine erfasst“ — bei „5100 999“ stand sonst, die Nummer sei falsch. */
+    const st = await ifgStrecke(ref).catch(() => null);
+    if (st) {
+      const [von, bis] = ifgBereich(st);
+      throw new Error(`km ${fmtKm(km)} liegt nicht auf Strecke ${ref} — sie reicht von km ${fmtKm(von)} bis ${fmtKm(bis)}.`);
+    }
     throw new Error(`Für Strecke ${ref} sind keine Kilometersteine erfasst — Nummer prüfen.`);
   }
 
@@ -2642,6 +2649,7 @@ function sichtMerken() {
 function sichtMenueWieder() {
   const s = sichtLesen();
   if (!s || !s.menue || Date.now() - s.t > SICHT_ZURUECK_MS) return;
+  if (s.sec === 'ansicht') s.sec = 'karte';      // Abschnitt seit 30.11.2026 in „Karte“
   if (SEITENLEISTE.matches && s.sec) schieneWaehlen(s.sec);
   else {
     openSheet();
@@ -2676,6 +2684,17 @@ function initMap() {
    * Standardebene trägt seit Monaten die Steinlinie der App ohne Versatz. */
   map.createPane('kmlIconPane', map._norotatePane || undefined);
   map.getPane('kmlIconPane').style.zIndex = 620;    // über allen Markern, unter Sprechblasen
+  /* KML-Symbole und -Namen 2D verschieben (30.11.2026, am Xiaomi gemessen): Leaflet setzt jeden
+   * Marker mit translate3d, das macht jedes der bis zu 500 Symbole zu einer eigenen Grafikebene.
+   * Beim Drehen setzt leaflet-rotate sie alle je Bild neu — 4 statt 50 Bilder/s. Mit translate
+   * liegen sie in einer Ebene. Nur diese Pane; Kacheln und Ebenen behalten translate3d. */
+  const kmlIconPane = map.getPane('kmlIconPane'), setPos3d = L.DomUtil.setPosition;
+  L.DomUtil.setPosition = function (el, punkt, drehung, mitte, mass) {
+    // leaflet-rotate übergibt immer Drehung, Drehpunkt, Maßstab — KML-Symbole drehen nie mit
+    if (el.parentNode !== kmlIconPane || drehung || (mass != null && mass !== 1)) return setPos3d.apply(this, arguments);
+    el._leaflet_pos = punkt;
+    el.style.transform = `translate(${punkt.x}px,${punkt.y}px)`;
+  };
 
   /* maxZoom gegen maxNativeZoom: maxZoom heißt bei einer Kachelebene „darüber
    * gar nicht mehr zeichnen" — die Ebene verschwindet dann ganz. maxNativeZoom
@@ -2808,6 +2827,7 @@ function initMap() {
   // Die InfraGO-Kilometer werden nur für den Ausschnitt gerechnet — nach dem Schieben neu
   map.on('moveend', () => { if (view.ref && ifgStreckeJetzt(view.ref)) drawMilestones(); });
   map.on('rotate rotateend', syncNorth);
+  kmlDrehBinden();
 
   /* leaflet-rotate lädt die Kacheln für die gedrehten Ecken erst am Ende einer
    * Bewegung (moveend). Am PC dreht Umschalt + Mausrad aber nur, ohne jede
@@ -2893,6 +2913,76 @@ function gesteEnde() {
   gesteLaeuft = false;
   map.getPane('overlayPane').style.opacity = '';
   vektorenNachziehen();
+}
+
+/* ---- KML-Symbole beim Drehen (30.11.2026) ----
+ *
+ * leaflet-rotate setzt bei jedem Drehschritt jeden Marker einzeln neu. Mit einer KML voller Punkte
+ * (bis KML_PUNKTE_SICHT = 500 Symbole, dazu die Namen) kam das Xiaomi so auf 4 Bilder/s, ohne KML
+ * auf 50. Deshalb: Solange gedreht wird, bleiben die Symbole stehen, und die ganze Ebene folgt der
+ * Karte als ein Block — Drehung, Verschiebung und Maßstab aus zwei Bezugspunkten (dieselbe
+ * Ähnlichkeitsabbildung, die leaflet-rotate auf die Kartenebene anwendet). Die Symbole neigen sich
+ * dabei mit; ist die Drehung zu Ende, setzt kmlDrehEnde sie einmal neu und wieder aufrecht. */
+let kmlDreh = null;
+let kmlDrehRuhe = 0;
+
+function kmlDrehBinden() {
+  const pane = map.getPane('kmlIconPane');
+  const update = L.Marker.prototype.update;
+  L.Marker.prototype.update = function () {
+    return kmlDreh && this.options.pane === 'kmlIconPane' ? this : update.apply(this, arguments);
+  };
+  const versatz = () => {
+    const a = pane.parentNode.getBoundingClientRect(), b = map.getContainer().getBoundingClientRect();
+    return L.point(a.left - b.left, a.top - b.top);
+  };
+  const alleSetzen = () =>
+    map.eachLayer(l => { if (l instanceof L.Marker && l.options.pane === 'kmlIconPane' && l._icon) update.call(l); });
+  const ende = () => {
+    clearTimeout(kmlDrehRuhe);
+    if (!kmlDreh) return;
+    kmlDreh = null;
+    /* Ohne CSS-Übergang zurück auf Einzelpositionen: Beim Loslassen rastet Leaflet den Zoom ein
+     * (zoomanim, 0,25 s Übergang an .leaflet-zoom-animated). Das Aufheben des Blocks wirkte sofort,
+     * die Symbole glitten aber per Übergang hinterher — gemessen 11 px Sprung, „beim Loslassen
+     * sieht man's“. Danach animieren sie mit der Karte (Marker._animateZoom läuft nach uns). */
+    pane.classList.add('ohne-uebergang');
+    pane.style.transform = '';
+    pane.style.transformOrigin = '';
+    alleSetzen();
+    void pane.offsetWidth;
+    pane.classList.remove('ohne-uebergang');
+  };
+  const nachziehen = () => {
+    const k = kmlDreh;
+    const p1A = map.latLngToContainerPoint(k.A), p1B = map.latLngToContainerPoint(k.B);
+    const winkel = Math.atan2(p1B.y - p1A.y, p1B.x - p1A.x) - k.winkel0;
+    const mass = p1A.distanceTo(p1B) / k.laenge0;
+    const d = p1A.subtract(versatz()).subtract(k.O);
+    pane.style.transform = `translate(${d.x}px,${d.y}px) rotate(${winkel}rad) scale(${mass})`;
+  };
+  // Eine Hand dreht nie allein: Schieben und Zoomen in derselben Geste ziehen die Ebene ebenso nach
+  // (nur auf rotate gehört, lagen die Symbole mitten in der Geste 4–8 px daneben)
+  map.on('move zoom', () => { if (kmlDreh) nachziehen(); });
+  map.on('rotate', () => {
+    if (!pane.childElementCount) return;
+    if (!kmlDreh) {
+      /* Beim ersten Schritt ist die Karte schon gedreht, die Symbole stehen noch davor — einmal
+       * auf den jetzigen Stand setzen, sonst lag ein Sprung 0° → 37° bis zu 950 px daneben. */
+      alleSetzen();
+      const c = map.getSize().divideBy(2);
+      const A = map.containerPointToLatLng(c), B = map.containerPointToLatLng(c.add([100, 0]));
+      const p0A = map.latLngToContainerPoint(A), p0B = map.latLngToContainerPoint(B);
+      kmlDreh = { A, B, p0A, winkel0: Math.atan2(p0B.y - p0A.y, p0B.x - p0A.x), laenge0: p0A.distanceTo(p0B),
+        O: p0A.subtract(versatz()) };
+      pane.style.transformOrigin = `${kmlDreh.O.x}px ${kmlDreh.O.y}px`;
+    }
+    nachziehen();
+    // setBearing allein (Nordknopf, Kompass) meldet kein Ende — nach kurzer Ruhe selbst beenden
+    clearTimeout(kmlDrehRuhe);
+    kmlDrehRuhe = setTimeout(ende, 150);
+  });
+  map.on('rotateend zoomanim zoomend moveend viewreset', ende);
 }
 
 /** Nordknopf nur zeigen, wenn die Karte tatsächlich gedreht ist. */
@@ -5263,6 +5353,7 @@ function radarAchseNeu(alt) {
   radarLeisteWerte();
 }
 
+let radarSpielRaf = 0;
 function radarSpielen(an) {
   radarSpielt = !!an;
   const btn = $('#radarSpiel');
@@ -5275,7 +5366,9 @@ function radarSpielen(an) {
   if (radarVersatz >= radarEnde()) radarVersatz = -RADAR_ZURUECK;
   radarHaltRest = 0;
   radarSpielZeit = performance.now();
-  requestAnimationFrame(radarSpielSchritt);
+  // Nur eine Kette: Anhalten und sofort wieder Abspielen ließ sonst zwei laufen (doppelt gezeichnet)
+  cancelAnimationFrame(radarSpielRaf);
+  radarSpielRaf = requestAnimationFrame(radarSpielSchritt);
 }
 
 /* Abspielen gleitet, im Radar RADAR_TEMPO, im Modell MODELL_TEMPO Minuten je
@@ -5311,7 +5404,7 @@ function radarSpielSchritt(jetzt) {
   }
   radarLeisteWerte();
   radarZeichnenJetzt();
-  requestAnimationFrame(radarSpielSchritt);
+  radarSpielRaf = requestAnimationFrame(radarSpielSchritt);
 }
 
 const radarTag = new Intl.DateTimeFormat('de-DE', { weekday: 'short' });
@@ -6472,6 +6565,9 @@ function kmlPopup(o, akte) {
  * Grafikkarte). Ab KML_PUNKTE_DICHT Punkten stehen deshalb nur die im Bild, und davon je Feld von
  * KML_PUNKT_FELD Bildpunkten einer; höchstens KML_PUNKTE_SICHT. Neu verteilt nach jedem Verschieben. */
 const KML_PUNKTE_DICHT = 300, KML_PUNKT_FELD = 9, KML_PUNKTE_SICHT = 500;
+/* Nicht auf Canvas umstellen (30.11.2026 am Xiaomi versucht): Beim Drehen wäre es schneller
+ * (40 statt 19 Bilder/s bei 60 Linien), aber mitten in einer Zweifingergeste lag der Canvas weit
+ * neben den Punkten — auch mit sofortigem Neuzeichnen in vektorenNachziehen. SVG bleibt dort genau. */
 function kmlPunkteSichtbar(gruppe, punkte) {
   const sicht = L.layerGroup().addTo(gruppe);
   const gezeigt = new Set();
@@ -6694,9 +6790,12 @@ function kmlListe() {
   box.innerHTML = kmlAkten.map((a, i) => {
     const gezeigt = a.objekte.filter(o => kmlSichtbarObj(a, o)).length;
     const zahl = gezeigt === a.objekte.length
-      ? nfM.format(a.objekte.length) + ' Objekte'
+      ? nfM.format(a.objekte.length) + (a.objekte.length === 1 ? ' Objekt' : ' Objekte')
       : nfM.format(gezeigt) + ' von ' + nfM.format(a.objekte.length) + ' Objekten';
-    const unter = [a.sichtbar ? null : 'ausgeblendet', zahl, kmlGroesse(a.groesse), a.titel].filter(Boolean).join(' · ');
+    // Dateityp vorn (30.11.2026): eine KML und eine GPX gleichen Namens sahen in der Liste gleich aus.
+    // Ältere Einträge ohne typ: nach den Merkmalen, die sie schon tragen
+    const typ = a.typ || (a.gpx ? 'GPX' : a.dxf ? 'DXF' : 'KML');
+    const unter = [a.sichtbar ? null : 'ausgeblendet', typ, zahl, kmlGroesse(a.groesse), a.titel].filter(Boolean).join(' · ');
     const form = a.symbol || 'kreis';
     const felder = kmlFelder(a);
     const autoMoeglich = kmlAutoFeld(a) != null;
@@ -6945,6 +7044,7 @@ async function kmlOeffnen(dateien) {
         objekte: geparst.objekte
       };
 
+      akte.typ = dwg ? 'DWG' : dxf ? 'DXF' : gpx ? 'GPX' : istZip ? 'KMZ' : 'KML';
       if (gpx) akte.gpx = true;           // mit abgelegt: im Laserviewer werden ihre Linien zum Band
       if (dxf) akte.dxf = geparst.sys;     // gewähltes System, nur zur Auskunft
       try { await kmlAblegen(akte); }
@@ -7995,8 +8095,11 @@ let messWahl = 0;
 let messLetzterTipp = 0;             // Zeitpunkt des letzten angenommenen Tipps
 
 const messText = m => m < 1000 ? nfM.format(m) + ' m' : fmtKm(m / 1000) + ' km';
-/** Beim Messen unter 100 m auf Dezimeter: Auf kurze Strecken zählt jeder halbe Meter. */
-const messTextFein = m => m < 100 ? nfH.format(m) + ' m' : messText(m);
+/** Beim Messen unter 100 m auf Dezimeter: Auf kurze Strecken zählt jeder halbe Meter. Über 1 km fest
+ *  drei Stellen — fmtKm lässt Nullen am Ende weg, die Zahl sprang beim Schieben zwischen „1,298 km“
+ *  und „1,3 km“ (30.11.2026). */
+const nfKm3 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+const messTextFein = m => m < 100 ? nfH.format(m) + ' m' : m < 1000 ? messText(m) : nfKm3.format(m / 1000) + ' km';
 
 function flaecheText(m2) {
   if (m2 < 100) return nfH.format(m2) + ' m²';
@@ -8125,7 +8228,10 @@ function messMausBinden() {
   });
 }
 
+let messLiveLeer = false;     // schon geleert — beim Schieben ohne Messung nicht je Bild ins DOM schreiben
 function messLiveZeichnen() {
+  if (!messModus && messLiveLeer && !messLiveLinie) return;
+  messLiveLeer = !messModus;
   const zahl = $('#mitteZahl');
   const gross = $('#liveZahl');
   const kreuz = $('#mitteKreuz');
@@ -8153,7 +8259,8 @@ function messLiveZeichnen() {
 
   if (!messLiveLinie) {
     messLiveLinie = L.polyline([von, [mitte.lat, mitte.lng]], {
-      color: MESS_FARBE, weight: 2, opacity: 0.75, dashArray: '4 5', interactive: false
+      // wie die offene Polygonlinie — mit 2 px, 75 % war sie über Parzellen und Luftbild kaum zu sehen
+      color: MESS_FARBE, weight: 3, opacity: 0.95, dashArray: '7 5', interactive: false
     }).addTo(messLiveLayer);
   } else {
     messLiveLinie.setLatLngs([von, [mitte.lat, mitte.lng]]);
@@ -8709,7 +8816,7 @@ function laserStart() {
   map.closePopup();
   leisteZu(false);                 // ab 1010 px steht die Bedienung in der Leiste
   if (!laserEntwurfLayer) laserEntwurfLayer = L.layerGroup().addTo(map);
-  map.on('mousemove', laserEntwurfZeichnen);
+  map.on('mousemove', laserEntwurfMaus);
   laserSchliessenBinden();
   if (!laserRasterLayer) laserRasterLayer = L.layerGroup().addTo(map);
   if (!laserLayer) laserLayer = L.layerGroup().addTo(map);
@@ -8739,7 +8846,7 @@ function laserEnde(zeigen = true) {
   laserUmriss = null;
   laserEntwurf = [];
   laserEntwurfZeichnen();
-  map.off('mousemove', laserEntwurfZeichnen);
+  map.off('mousemove', laserEntwurfMaus);
   map.off('moveend', laserRasterZeichnen);
   map.attributionControl.removeAttribution(LASER_ATTR);
   if (laserLayer) laserLayer.clearLayers();
@@ -9428,6 +9535,15 @@ function laserUmrissSetzen(pts) {
 
 /** Die offenen Ecken, mit der Maus eine Gummilinie bis zum Zeiger (Rechteck: das Rechteck). */
 let laserZoomAus = false;      // Doppelklick-Zoom aus, solange ein Polygon offen ist
+/* Die Maus meldet 60–120 Bewegungen je Sekunde; neu gebaut wird der Entwurf höchstens
+ * einmal je Bild (vorher bei jeder, samt neuer SVG-Pfade und Schild). */
+let laserEntwurfEv = null, laserEntwurfRaf = 0;
+function laserEntwurfMaus(ev) {
+  laserEntwurfEv = ev;
+  if (laserEntwurfRaf) return;
+  laserEntwurfRaf = requestAnimationFrame(() => { laserEntwurfRaf = 0; laserEntwurfZeichnen(laserEntwurfEv); });
+}
+
 function laserEntwurfZeichnen(ev) {
   if (!laserEntwurfLayer) return;
   const zoomAus = laserAn && laserArt === 'polygon' && laserEntwurf.length > 0;
@@ -10195,6 +10311,10 @@ function hoeheFuellen(el) {
 const PROF_UEBER_MAX = 20;
 const PROF_PLOT_MIN = 56;              // px Zeichenfläche, darunter wird es unleserlich
 const PROF_PLOT_MAX = 160;
+/* Handy quer: Höher als 110 px rollte die Leiste und deckte die gesuchte Stelle zu (30.11.2026) */
+const PROF_PLOT_MAX_QUER = 110;
+const HANDY_QUER = matchMedia('(orientation: landscape) and (max-height: 500px) and (max-width: 1009px)');
+const profPlotMax = () => HANDY_QUER.matches ? PROF_PLOT_MAX_QUER : PROF_PLOT_MAX;
 const PROF_KACHELN_FRAGEN = 4;
 const PROF_KACHEL_MB = 3;              // DGM1, gemessen 1,5–3,9 MB je Kachel
 const PROF_DOM_BLOCK_KB = 110;         // DOM20: 13–64 MB je Kachel aus 400 Blöcken
@@ -12117,9 +12237,9 @@ function profBildSetzen(el, ausRegler = false) {
   if (!(zmax >= zmin)) { el.innerHTML = ''; return; }
 
   // Der steilste Faktor, den die Leiste hergibt; die Wahl wird darauf begrenzt statt gestaucht
-  const kMax = profHoehenfenster(zmin, zmax, L, pw, Infinity, PROF_PLOT_MIN, PROF_PLOT_MAX).k;
+  const kMax = profHoehenfenster(zmin, zmax, L, pw, Infinity, PROF_PLOT_MIN, profPlotMax()).k;
   const wahl = Math.min(profUeberWahl(), kMax);
-  const { ph, y0, y1 } = profHoehenfenster(zmin, zmax, L, pw, wahl, PROF_PLOT_MIN, PROF_PLOT_MAX);
+  const { ph, y0, y1 } = profHoehenfenster(zmin, zmax, L, pw, wahl, PROF_PLOT_MIN, profPlotMax());
   const h = ob + ph + un;
   const yStep = profSchritt((y1 - y0) / 3);
   const X = s => li + s / L * pw, Y = z => ob + (y1 - z) / (y1 - y0) * ph;
@@ -15121,6 +15241,18 @@ function projLesen(text) {
  * verlangt, damit „5100 12,5“ niemals als Koordinate durchgeht. */
 const KOORD_RE = /^\s*(-?\d{1,3}[.,]\d{3,})(?:\s*[,;]\s*|\s+)(-?\d{1,3}[.,]\d{3,})\s*$/;
 
+/* Sieht aus wie eine Koordinate in Grad, aber mit zu wenig Stellen („49.5, 11.0“): KOORD_RE nimmt
+ * sie absichtlich nicht, und Enter tat bis 30.11.2026 still nichts. Streckennummern tragen nie
+ * ein Komma oder einen Punkt, deshalb ist die erste Zahl mit Dezimalstelle das Zeichen. */
+const KOORD_GROB_RE = /^\s*(-?\d{1,3}[.,]\d{1,2})(?:\s*[,;]\s*|\s+)(-?\d{1,3}[.,]\d{1,2})\s*$/;
+function koordZuGrob(text) {
+  const m = KOORD_GROB_RE.exec(String(text || ''));
+  if (!m || koordLesen(text)) return false;
+  // Nur, was in Mitteleuropa läge — „12,5 13,5“ (zwei Kilometer ohne Strecke) ist keine Koordinate
+  const [a, b] = [m[1], m[2]].map(z => Number(z.replace(',', '.')));
+  return a >= 45 && a <= 56 && b >= 4 && b <= 20;
+}
+
 function koordLesen(text) {
   const m = KOORD_RE.exec(String(text || ''));
   if (!m) return null;
@@ -15845,9 +15977,30 @@ let camGruppe = null;
 
 function camAuflageAnlegen() {
   camGruppe = L.layerGroup([], { attribution: CAM_QUELLE });
-  camGruppe.on('add', () => { map.on('moveend', camNachladen); camNachladen(); });
-  camGruppe.on('remove', () => map.off('moveend', camNachladen));
+  camGruppe.on('add', () => { map.on('moveend', camNachladen); map.on('zoomend moveend', camSichtbar); camNachladen(); camSichtbar(); });
+  camGruppe.on('remove', () => { map.off('moveend', camNachladen); map.off('zoomend moveend', camSichtbar); });
   return camGruppe;
+}
+
+/* Je CAM_FELD × CAM_FELD Bildpunkte höchstens ein Symbol (30.11.2026): Weit draußen lagen die
+ * Kameras einer Stadt als Stapel übereinander und deckten die Ortsnamen zu. Näher heran
+ * kommen sie einzeln wieder; außerhalb des Bildes sind sie aus der Gruppe. */
+const CAM_FELD = 40;
+function camSichtbar() {
+  if (!camGruppe || !map.hasLayer(camGruppe)) return;
+  const groesse = map.getSize(), belegt = new Set();
+  for (const { marke } of camMarken.values()) {
+    const p = map.latLngToContainerPoint(marke.getLatLng());
+    let zeigen = p.x >= -20 && p.y >= -20 && p.x <= groesse.x + 20 && p.y <= groesse.y + 20;
+    if (zeigen) {
+      const feld = Math.floor(p.x / CAM_FELD) + ':' + Math.floor(p.y / CAM_FELD);
+      zeigen = !belegt.has(feld);
+      belegt.add(feld);
+    }
+    if (zeigen !== camGruppe.hasLayer(marke)) {
+      if (zeigen) camGruppe.addLayer(marke); else camGruppe.removeLayer(marke);
+    }
+  }
 }
 
 async function camNachladen() {
@@ -15875,8 +16028,8 @@ async function camNachladen() {
     const eintrag = { marke, cam };
     marke.on('click', () => camBlase(eintrag));
     camMarken.set(cam.id, eintrag);
-    camGruppe.addLayer(marke);
   }
+  camSichtbar();
 }
 
 async function camBlase(eintrag) {
@@ -15958,6 +16111,10 @@ function bind() {
     if (suggestNehmen()) return;
     // Bei Freitext und Koordinate nimmt Enter den ersten Treffer.
     if (ortModus(ev.target.value) || koordLesen(ev.target.value) || projLesen(ev.target.value).length) { search(); return; }
+    if (koordZuGrob(ev.target.value)) {
+      toast('Als Koordinate bitte mit mindestens drei Nachkommastellen, z. B. 49.500, 11.000.');
+      return;
+    }
     closeSuggest();
     // Steht noch kein Kilometer da, geht es dorthin weiter — und die Strecke steht
     // schon hervorgehoben auf der Karte (streckeVorab).
