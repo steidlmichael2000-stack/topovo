@@ -2555,6 +2555,36 @@ async function glLaden() {
   return glVersprechen;
 }
 
+/* Schwarze Ecken beim Drehen (30.11.2026): MapLibre holt Kacheln nur für die Fläche von #glKarte. Eine
+ * Drehung legt laufend neue Ecken frei, die am Handy erst nach der Geste ankamen — bis dahin stand dort
+ * der Grund (--bg) statt Luftbild und Straßen. Solange gedreht wird, rechnet MapLibre deshalb auf einem
+ * Quadrat in der Größe der Bildschirmdiagonale (deckt jede Drehung ab), mit so viel weniger Pixeldichte,
+ * dass die Zahl der Bildpunkte gleich bleibt; 400 ms nach dem letzten Drehschritt wieder normal und
+ * scharf. Die Kacheln der Ecken liegen dann im Vorrat von MapLibre. Die Mitte bleibt die Bildmitte. */
+let glGross = false, glGrossRuhe = 0;
+function glDrehFlaeche(an) {
+  if (!gl || !glAn || an === glGross) return;
+  glGross = an;
+  const el = $('#glKarte'), w = innerWidth, h = innerHeight, dpr = window.devicePixelRatio || 1;
+  if (an) {
+    const d = Math.ceil(Math.hypot(w, h));
+    el.style.inset = `${-Math.ceil((d - h) / 2)}px ${-Math.ceil((d - w) / 2)}px`;
+    gl.setPixelRatio(Math.max(1, dpr * Math.sqrt(w * h) / d));
+  } else {
+    el.style.inset = '';
+    gl.setPixelRatio(dpr);
+  }
+  gl.resize();
+  glNachziehen();
+}
+function glDrehBinden() {
+  map.on('rotate', () => {
+    glDrehFlaeche(true);
+    clearTimeout(glGrossRuhe);
+    glGrossRuhe = setTimeout(() => glDrehFlaeche(false), 400);
+  });
+}
+
 /* moveend und zoomend zusätzlich: Am Ende eines animierten Zooms meldet
  * Leaflet kein move, nur die beiden. Ohne sie bliebe es beim Gleiten aus
  * glZoomGleiten — und wird das unterbrochen (Fenster kurz verdeckt, dann
@@ -2828,6 +2858,7 @@ function initMap() {
   map.on('moveend', () => { if (view.ref && ifgStreckeJetzt(view.ref)) drawMilestones(); });
   map.on('rotate rotateend', syncNorth);
   kmlDrehBinden();
+  glDrehBinden();
 
   /* leaflet-rotate lädt die Kacheln für die gedrehten Ecken erst am Ende einer
    * Bewegung (moveend). Am PC dreht Umschalt + Mausrad aber nur, ohne jede
@@ -2835,12 +2866,15 @@ function initMap() {
    * bis man die Karte verschob. Deshalb die Kachelebenen nachladen, sobald eine
    * Drehung 120 ms ruht. Mit zwei Fingern kam das nicht vor, weil die Geste
    * dort immer mit einem Zoom-Ende schließt. */
-  let drehRuhe = null;
+  let drehRuhe = null, drehZuletzt = 0;
+  const gitterNachladen = () => map.eachLayer(l => { if (l instanceof L.GridLayer && l._map) l._update(); });
   map.on('rotate', () => {
     clearTimeout(drehRuhe);
-    drehRuhe = setTimeout(() => map.eachLayer(l => {
-      if (l instanceof L.GridLayer && l._map) l._update();
-    }), 120);
+    drehRuhe = setTimeout(gitterNachladen, 120);
+    /* Auch mitten in einer langen Drehung (30.11.2026): Am Handy laden Leaflet-Ebenen sonst erst am
+     * Ende der Geste (updateWhenIdle), bis dahin fehlten Bahn-Layer und Parzellen in den Ecken. */
+    const jetzt = performance.now();
+    if (jetzt - drehZuletzt > 300) { drehZuletzt = jetzt; gitterNachladen(); }
   });
   syncNorth();
   syncButtons();
@@ -5771,6 +5805,7 @@ async function kmlUmziehen(neu) {
 function kmlKopf(akte) {
   const kopf = { ...akte };
   delete kopf.objekte;
+  delete kopf.ansicht;          // nur für die laufende Sitzung (kmlAnsichtAkte)
   return kopf;
 }
 
@@ -6709,7 +6744,7 @@ function kmlLabels() {
   const belegt = [], zeichen = 0.66 * parseFloat(getComputedStyle(document.documentElement).fontSize) * 0.6;
   let n = 0;
   for (const a of kmlAkten) {
-    if (!a.sichtbar) continue;
+    if (!a.sichtbar || a.ansicht === 'weg' || a.ansicht === 'sammel') continue;
     for (const o of a.objekte) {
       if (!kmlSichtbarObj(a, o)) continue;
       const txt = kmlLabelText(a, o);
@@ -6733,12 +6768,65 @@ function kmlLabels() {
 function kmlZeigen(akte, sichtbar) {
   const alt = kmlEbenen.get(akte.id);
   if (alt) { map.removeLayer(alt); kmlEbenen.delete(akte.id); }
+  const sammel = kmlSammelMarken.get(akte.id);
+  if (sammel) { map.removeLayer(sammel); kmlSammelMarken.delete(akte.id); }
   akte.sichtbar = !!sichtbar;
+  akte.ansicht = null;
   if (!sichtbar) return;
   const ebene = kmlEbene(akte);
-  ebene.addTo(map);
   kmlEbenen.set(akte.id, ebene);
+  kmlAnsichtAkte(akte);
   kmlLabels();
+}
+
+/* ---- Weit draußen zusammenfassen (30.11.2026, so gewünscht) ----
+ * Bis dahin hingen alle Symbole einer Datei immer in der Karte: in Kempten die 66 Punkte vom
+ * Löwen am Stein (Würzburg), bei jedem Zoom- und Drehschritt neu gesetzt, und über ganz
+ * Deutschland ein Klumpen. Jetzt je Datei eine von drei Ansichten:
+ *   'weg'    — liegt nicht im Bild (mit Rand): gar nicht in der Karte
+ *   'sammel' — auf dem Schirm kleiner als KML_SAMMEL_PX: ein Symbol in der Dateifarbe mit der Anzahl,
+ *              ein Tipp zoomt hin
+ *   'voll'   — wie bisher (viele Punkte weiter über kmlPunkteSichtbar ausgedünnt) */
+const KML_SAMMEL_PX = 48;
+const kmlSammelMarken = new Map();     // id → Sammelsymbol
+
+function kmlAnsichtAkte(akte) {
+  const ebene = kmlEbenen.get(akte.id);
+  if (!ebene || !akte.sichtbar) return;
+  let art = 'voll';
+  if (akte.grenzen) {
+    const b = L.latLngBounds(akte.grenzen);
+    if (!map.getBounds().pad(0.3).intersects(b)) art = 'weg';
+    else if (akte.objekte.length > 1 &&
+      map.latLngToContainerPoint(b.getSouthWest()).distanceTo(map.latLngToContainerPoint(b.getNorthEast())) < KML_SAMMEL_PX) art = 'sammel';
+  }
+  if (art === akte.ansicht) return;
+  akte.ansicht = art;
+  if (art === 'voll') ebene.addTo(map); else map.removeLayer(ebene);
+  let marke = kmlSammelMarken.get(akte.id);
+  if (art === 'sammel') {
+    if (!marke) {
+      const b = L.latLngBounds(akte.grenzen), farbe = /^#[0-9a-f]{3,8}$/i.test(akte.farbe || '') ? akte.farbe : '#888';
+      const n = akte.objekte.length, zahl = n > 999 ? Math.round(n / 1000) + 'k' : String(n);
+      marke = L.marker(b.getCenter(), {
+        pane: 'kmlIconPane', keyboard: false, title: `${akte.name} · ${nfM.format(n)} Objekte — antippen zum Hinzoomen`,
+        icon: L.divIcon({ className: 'kml-sammel', iconSize: [26, 26], iconAnchor: [13, 13],
+          html: `<span style="--farbe:${farbe}">${zahl}</span>` })
+      });
+      marke.on('click', ev => {
+        L.DomEvent.stopPropagation(ev);
+        kartePassen(akte.grenzen, { padding: [30, 30], maxZoom: 17 });
+      });
+      kmlSammelMarken.set(akte.id, marke);
+    }
+    marke.addTo(map);
+  } else if (marke) {
+    map.removeLayer(marke);
+  }
+}
+
+function kmlAnsicht() {
+  for (const a of kmlAkten) kmlAnsichtAkte(a);
 }
 
 /** Nach jeder Änderung an den Dateien: Absteckknopf und offene Punktliste nachziehen. */
@@ -7073,6 +7161,7 @@ async function kmlOeffnen(dateien) {
 
 async function kmlBoot() {
   kmlLabelLayer = L.layerGroup().addTo(map);
+  map.on('zoomend moveend', kmlAnsicht);       // vor kmlLabels: die Namen fragen akte.ansicht
   map.on('moveend', kmlLabels);
   try { kmlAkten = await kmlLaden(); }
   catch { return; }        // privater Modus oder gesperrter Speicher

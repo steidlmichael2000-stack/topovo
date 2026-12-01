@@ -897,8 +897,13 @@ neu gesetzt — 25–31 Bilder/s. **Ende ohne CSS-Übergang** (`.ohne-uebergang`
 animiert ein; das Aufheben des Blocks wirkte sofort, die Symbole glitten aber hinterher (11 px Sprung, vom Nutzer „schon
 immer“ gesehen). Bildgenau gemessen mit Referenznadeln (Werkzeug im Scratchpad, Touch über CDP `Input.dispatchTouchEvent`):
 Drehen+Zoomen+Schieben mit Zittern ≤ 1,3 px in der Geste, ≤ 1,1 px beim Loslassen, Linien ≤ 1 px. **KML-Linien nicht auf Canvas umstellen:**
-schneller (40 statt 19), aber mitten in der Geste weit neben den Punkten; SVG bleibt genau. Offen: schwarze Ecken während
-langer Drehgesten (Kacheln kommen erst danach, `drehRuhe`).
+schneller (40 statt 19), aber mitten in der Geste weit neben den Punkten; SVG bleibt genau. **Schwarze Ecken** (30.11.2026): Während
+einer Drehung rechnet MapLibre auf einem Quadrat in Diagonalgröße (`glDrehFlaeche`, Pixeldichte so gesenkt, dass die Zahl der
+Bildpunkte gleich bleibt, 400 ms nach dem letzten Schritt zurück); Leaflet-Ebenen laden alle 300 ms nach (`gitterNachladen`).
+Am Handy noch nicht nachgemessen.
+**KML weit draußen** (30.11.2026, so gewünscht): je Datei `akte.ansicht` 'weg' (nicht im Bild, nicht in der Karte) |
+'sammel' (kleiner als `KML_SAMMEL_PX`, ein Symbol `.kml-sammel` mit Anzahl, Tipp zoomt hin) | 'voll' (`kmlAnsichtAkte`, bei
+zoomend/moveend). Vorher hingen in Kempten alle 66 Würzburger Punkte in der Karte und wurden bei jedem Schritt neu gesetzt.
 **17.11.2026 am Gerät gefunden:** (1) Viele KML/DXF-Punkte als einzelne Symbole ließen den WebView abstürzen (SIGSEGV in
 `drawVk`, Vulkan) — ab `KML_PUNKTE_DICHT` zeigt `kmlPunkteSichtbar` nur die im Bild, je Feld einen, höchstens 500. (2) Die
 CSP verbietet `fetch('blob:…')`; die Brücke merkt sich Blobs deshalb in `URL.createObjectURL` (Android-Block in app.js).
