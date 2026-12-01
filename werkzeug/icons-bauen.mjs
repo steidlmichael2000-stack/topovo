@@ -10,8 +10,10 @@
  *
  * any (192, 512): mit runden Ecken, außen durchsichtig.
  * maskable (512) und iOS (180): rx 0, die Bänder bis an den Rand — Android und
- * iOS schneiden selbst zu. Die Ortsmarke liegt innerhalb der sicheren Zone
- * (Kreis mit 40 % Radius), weiter außen sind nur Bänder. */
+ * iOS schneiden selbst zu. Die durchsichtigen Fugen zwischen den Bändern füllt
+ * dort ein dunkler Grund (<!--GRUND-->), sonst füllte das System sie weiß bzw.
+ * schwarz. Der Passpunkt liegt innerhalb der sicheren Zone (Kreis mit 40 %
+ * Radius), weiter außen sind nur Bänder. */
 import { readFileSync, writeFileSync, mkdtempSync, rmSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
@@ -22,8 +24,10 @@ import crypto from 'node:crypto';
 
 const wurzel = join(dirname(fileURLToPath(import.meta.url)), '..');
 const svg = readFileSync(join(wurzel, 'icon.svg'), 'utf8');
-const randlos = svg.replace('<rect width="512" height="512" rx="112"/>', '<rect width="512" height="512"/>');
-if (randlos === svg) throw new Error('clipPath mit rx 112 nicht gefunden — icon.svg geändert?');
+const ohneRund = svg.replace('<rect width="512" height="512" rx="112"/>', '<rect width="512" height="512"/>');
+if (ohneRund === svg) throw new Error('clipPath mit rx 112 nicht gefunden — icon.svg geändert?');
+const randlos = ohneRund.replace('<!--GRUND-->', '<rect width="512" height="512" fill="#0a2f55"/>');
+if (randlos === ohneRund) throw new Error('<!--GRUND--> nicht gefunden — icon.svg geändert?');
 
 const AUFTRAEGE = [
   { datei: 'icon-192.png', groesse: 192, quelle: svg },

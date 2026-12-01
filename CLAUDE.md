@@ -66,18 +66,21 @@ Bei `theme: 'auto'` hängt die Wahl am Betriebssystem — dafür liegt ein
 Geräts stehen.
 
 `icon.svg`, die PNGs und die Kachel `.card-rail` auf MS Tools sind Lapis. Die
-Icon-Adressen tragen `?v=topovo` (vorher `?v=lapis`), damit installierte Apps das
+Icon-Adressen tragen `?v=passpunkt` (vorher `?v=topovo`, `?v=lapis`), damit installierte Apps das
 alte Icon nicht aus dem Zwischenspeicher weiter zeigen — bei einem neuen Motiv
-den Wert ändern, an allen drei Stellen: `index.html`, Manifest, `SHELL_FILES`.
+den Wert ändern, an allen Stellen: `index.html`, `impressum.html`, Manifest, `SHELL_FILES`.
 
 ## Icons
 
-Seit November 2026 ein **gefülltes** Icon (Motiv D aus `../_design/topovo-icons/v2/`): drei
-Geländekämme in Lapis-Tönen, darüber die weiße Ortsmarke mit weichem Schatten. Der Nutzer wollte
-es kräftig und mit Tiefe wie Noteshelf 3, Proton VPN und Bitwarden — Strichzeichnungen holten ihn
-nicht ab. `icon.svg` ist die Vorlage, `node werkzeug/icons-bauen.mjs` rastert daraus die PNGs in
+Seit Dezember 2026 **Motiv M4** aus `../_design/topovo-icons/v3/` (dort alle Entwürfe, `alle.html`/`gross.html`): drei
+Geländestufen in Lapis, getrennt durch schmale **durchsichtige Fugen**, darüber ein **Passpunkt** (zwei weiße Viertel) mit kräftigem weichem Schatten (S6)
+statt der Ortsmarke — die sah dem Nutzer zu sehr nach Maps aus. Gewünscht war etwas Durchsichtiges wie das ChatGPT-Icon im
+Dock; verworfen nach drei Runden: freigestellte Marke ohne Kachel, ausgestanzte Marken, Passpunkt mit Ring (zu nah am
+BMW-Logo), Glaskachel. Davor (November 2026) gefüllt mit weißer Ortsmarke (Motiv D aus `v2/`), angelehnt an Noteshelf 3,
+Proton VPN und Bitwarden. `icon.svg` ist die Vorlage, `node werkzeug/icons-bauen.mjs` rastert daraus die PNGs in
 `icons/` (kopfloser Firefox, eigenes Profil; ersetzt das Windows-Skript `make-icons.ps1`). Für
-maskable und iOS (180) nimmt das Werkzeug die randlose Fassung (clipPath ohne rx).
+maskable und iOS (180) nimmt das Werkzeug die randlose Fassung (clipPath ohne rx) und füllt die Fugen über
+`<!--GRUND-->` dunkel (#0a2f55) — Android und iOS füllten Durchsichtiges sonst weiß bzw. schwarz.
 
 Die Kachel auf der Übersichtsseite (`start/index.html`, `.card-rail`) bleibt eine **Strichfassung**
 desselben Motivs (Kämme + Marke), weil dort alle Kacheln Strich-Symbole im MESSWERK-Stil tragen.
