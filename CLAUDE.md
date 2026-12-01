@@ -841,6 +841,11 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (`laserGanzeKachel`, `laserBereich` rastet ein). Quellenzeile am Handy kurz (`info.quelleKurz`, Tipp klappt auf).
   Dächer im Luftbild (`DACHBILD`-Define nur am Flächenmaterial der Gebäude — ein zweiter Sampler in GEB_FS ohne Wert
   läge auf derselben Einheit wie `tiefe`). KML-Punkte auf eigener Höhe (`hoehe` aus `kmlGeo`, z = 0 gilt als keine).
+- **Ansicht als PDF** (30.11.2026, `ansichtPdf` in laser.js, Festpunktübersicht A4 quer mit KML-Nummern und Legende): am
+  Desktop im Export. **Am Handy** (01.12.2026 so gewünscht) hängt `anordnen()` denselben `.lz-pdf-teil` als eigenen Abschnitt
+  `details[data-abschnitt="pdf"]` ans Ende der Tafel (Einstellungsknopf) — der übrige Export bleibt am Desktop. Fertig geht das
+  PDF dort über `navigator.share` (in der App die Brücke) in den Teilen-Dialog, scheitert das, als Download. Am Xiaomi geprüft.
+  Der PW-Viewer hat kein `PdfDokument`, dort fehlt der Teil samt Abschnitt.
 - **Der PW-Viewer zeigt seine Drohnenwolken mit demselben `laser.js`** (seit 06.11.2026, Kopie in
   `../pw-viewer/topovo/`, geholt mit `pw-viewer/werkzeug/topovo-holen.sh`; dort `wolke.html` und
   `topovo/wolke-werk.js`, der `laser-werk.js` per `importScripts` lädt und dessen `onmessage` ersetzt).
