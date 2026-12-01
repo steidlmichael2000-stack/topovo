@@ -21,6 +21,9 @@ bisher, die APK muss nur neu, wenn sich hier etwas ändert.
   `…/_nativ/schneiden` entpackt die Kopie mit `libtopovo.so` (laz-perf 3.4.0, Apache 2.0, in `nativ/lazperf/`). `bauen.sh`
   übersetzt sie mit dem NDK (`ndk;29.0.14206865`, per sdkmanager ohne sudo) für arm64; ohne NDK entsteht die APK ohne.
   Prüfprogramm am PC: `g++ -O2 -std=c++17 -DTOPOVO_PRUEFEN -Inativ nativ/laser_nativ.cpp nativ/lazperf/*.cpp nativ/lazperf/detail/*.cpp -pthread`.
+- **Vollbild** (1.6, 01.12.2026): `onShowCustomView` legt die Ansicht in eine schwarze Hülle über alles, Systemleisten aus, Querformat
+  (Sensor), ringsum gleicher Rand nach Leisten, Kamerausschnitt und 30 % des Eckenradius (Bild mittig); Zurück oder `onHideCustomView` beendet es.
+  Unterrahmen zu `*.windy.com` bleiben im iframe (`shouldOverrideUrlLoading`), alles andere geht nach außen.
 - **Debugging vom Laptop** (1.3, 12.11.2026, so gewünscht drin gelassen): `setWebContentsDebuggingEnabled(true)` — nur
   über USB mit eingeschaltetem USB-Debugging und am Handy bestätigtem Rechner. Seite fernsteuern:
   `adb forward tcp:9333 localabstract:webview_devtools_remote_<pid>`, dann CDP (`/json`, `Runtime.evaluate`).

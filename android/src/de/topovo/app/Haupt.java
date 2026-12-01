@@ -15,7 +15,10 @@ import android.database.Cursor;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
+import android.graphics.Color;
 import android.view.View;
+import android.view.ViewGroup;
+import android.widget.FrameLayout;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.webkit.GeolocationPermissions;
@@ -116,6 +119,12 @@ public class Haupt extends Activity {
                 Uri u = r.getUrl();
                 if ("https".equals(u.getScheme()) && HOST.equals(u.getHost())
                         && u.getPath() != null && u.getPath().startsWith(PFAD)) return false;
+                /* Der eingebettete Windy-Player blättert im eigenen Rahmen (Zeitraffer 24 h/30 Tage …) —
+                 * das blieb nicht im iframe, sondern öffnete Firefox (01.12.2026 am Xiaomi). Links mit
+                 * target=_blank (Windy-Logo) kommen als Hauptrahmen und gehen weiter nach außen. */
+                String h = u.getHost();
+                if (!r.isForMainFrame() && "https".equals(u.getScheme()) && h != null
+                        && (h.equals("windy.com") || h.endsWith(".windy.com"))) return false;
                 aussenOeffnen(u);
                 return true;
             }
@@ -166,6 +175,52 @@ public class Haupt extends Activity {
 
             @Override
             public void onPermissionRequest(PermissionRequest r) { r.deny(); }
+
+            /* Vollbild aus der Seite (Windy-Player, 01.12.2026): Ohne diese beiden Stellen kann der WebView
+             * kein requestFullscreen, und Windy wich auf den Browser aus. Zurück beendet es (onBackPressed). */
+            @Override
+            public void onShowCustomView(View v, CustomViewCallback cb) {
+                if (vollbild != null) { cb.onCustomViewHidden(); return; }
+                vollbildZu = cb;
+                /* Die App ist randlos: ohne Rand lagen Windys Knöpfe unter der Gestenleiste und in der
+                 * runden Displayecke („Verkleinern“ hing unten rechts, 01.12.2026). Systemleisten aus, Rand
+                 * nach Leisten, Kamerausschnitt und Eckenradius (so viel, dass ein Knopf ganz drin liegt). */
+                FrameLayout huelle = new FrameLayout(Haupt.this);
+                huelle.setBackgroundColor(Color.BLACK);
+                huelle.addView(v, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                huelle.setOnApplyWindowInsetsListener((h, ins) -> {
+                    Insets i = ins.getInsetsIgnoringVisibility(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                    int[] r = new int[4];
+                    if (Build.VERSION.SDK_INT >= 31) {
+                        int[] lage = { android.view.RoundedCorner.POSITION_TOP_LEFT, android.view.RoundedCorner.POSITION_TOP_RIGHT,
+                                android.view.RoundedCorner.POSITION_BOTTOM_RIGHT, android.view.RoundedCorner.POSITION_BOTTOM_LEFT };
+                        for (int k = 0; k < 4; k++) {
+                            android.view.RoundedCorner e = ins.getRoundedCorner(lage[k]);
+                            r[k] = e == null ? 0 : (int) Math.ceil(e.getRadius() * 0.3);
+                        }
+                    }
+                    // Gegenüber gleich viel, damit das Bild mittig sitzt (oben Statusleiste, seitlich das Kameraloch)
+                    int x = Math.max(Math.max(i.left, i.right), Math.max(Math.max(r[0], r[1]), Math.max(r[2], r[3])));
+                    int y = Math.max(Math.max(i.top, i.bottom), Math.max(Math.max(r[0], r[1]), Math.max(r[2], r[3])));
+                    h.setPadding(x, y, x, y);
+                    return ins;
+                });
+                vollbild = huelle;
+                // Querformat wie bei Video-Playern: hochkant legte Windy das 16:9-Bild oben an, darunter nur Schwarz
+                vollbildDrehung = getRequestedOrientation();
+                setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+                ((ViewGroup) getWindow().getDecorView()).addView(huelle, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+                if (Build.VERSION.SDK_INT >= 30) {
+                    getWindow().getInsetsController().hide(WindowInsets.Type.systemBars());
+                    getWindow().getInsetsController().setSystemBarsBehavior(
+                            android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            }
+
+            @Override
+            public void onHideCustomView() { vollbildEnde(); }
         });
 
         // Echte Downloads (keine blob:, die laufen über die Brücke) öffnet der Browser
@@ -276,8 +331,24 @@ public class Haupt extends Activity {
         }
     }
 
+    View vollbild;
+    WebChromeClient.CustomViewCallback vollbildZu;
+    int vollbildDrehung = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
+
+    void vollbildEnde() {
+        if (vollbild == null) return;
+        ((ViewGroup) getWindow().getDecorView()).removeView(vollbild);
+        vollbild = null;
+        setRequestedOrientation(vollbildDrehung);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().getInsetsController().show(WindowInsets.Type.systemBars());
+        WebChromeClient.CustomViewCallback cb = vollbildZu;
+        vollbildZu = null;
+        if (cb != null) cb.onCustomViewHidden();
+    }
+
     @Override
     public void onBackPressed() {
+        if (vollbild != null) { vollbildEnde(); return; }
         // Die Seite fängt Zurück über ihre Wache im Verlauf ab (Leisten schließen, 3D-Ansicht)
         if (web.canGoBack()) web.goBack();
         else super.onBackPressed();

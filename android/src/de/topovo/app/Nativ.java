@@ -229,6 +229,9 @@ final class Nativ {
 
         @Override public int read() throws IOException { return warten().read(); }
         @Override public int read(byte[] b, int o, int n) throws IOException { return warten().read(b, o, n); }
+        /* Ohne available() meldet InputStream immer 0, und der WebView liest dann in winzigen Häppchen:
+         * 27 statt 170 MB/s, 156 MB Schnitt einer Kachel 5,8 s (01.12.2026 am Xiaomi gemessen). */
+        @Override public int available() throws IOException { InputStream d = datei; return d != null ? d.available() : 0; }
         @Override public void close() throws IOException {
             try { faden.join(); } catch (InterruptedException ignoriert) { }
             if (datei != null) datei.close();

@@ -1222,6 +1222,8 @@ input[type="range"] { min-width: 0; }
   background: var(--glass); -webkit-backdrop-filter: var(--blur); backdrop-filter: var(--blur); color: var(--text);
   box-shadow: 0 10px 40px rgba(0, 0, 0, .4); }
 .cam-spieler-kopf { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+/* Das × steht sonst absolut in der Ecke und der lange Titel lief darunter (01.12.2026 am Xiaomi: 26 px) */
+.cam-spieler-kopf .bb-close { position: static; flex: none; margin: -6px -6px -6px 0; }
 .cam-spieler-kopf b { flex: 1; min-width: 0; font-size: .9rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cam-spieler-bild { position: relative; aspect-ratio: 16 / 9; border-radius: var(--r-klein); overflow: hidden; background: #000; }
 .cam-spieler-bild iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }

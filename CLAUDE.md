@@ -199,7 +199,13 @@ Bezahlstufe (9.990 €/Jahr) kommt nicht in Frage.
 der Gruppe. Sprechblasen halten seit 20.11.2026 links `seitenBreite()` frei (vorher öffneten sie am Desktop unter der Leiste).
 **Player in der App** (`camSpielerAuf`, `#camSpieler`): Tipp auf Bild oder „Zeitraffer ansehen“ bettet `player.day`
 von webcams.windy.com ein (CSP `frame-src https://webcams.windy.com`). `urls.detail` führte nur auf Windys Wetterkarte.
-In der Android-App ungetestet, ob der WebView das iframe nicht über `shouldOverrideUrlLoading` nach außen schickt.
+In der Android-App (01.12.2026 am Xiaomi geprüft): Der Player lädt im iframe, aber Windys Blättern im eigenen Rahmen
+(Zeitraffer 24 h → 30 Tage) und Vollbild öffneten Firefox. Ab APK 1.6 lässt `shouldOverrideUrlLoading` Unterrahmen-Navigation
+zu `*.windy.com` im iframe, und `onShowCustomView`/`onHideCustomView` geben echtes Vollbild (Systemleisten aus, Querformat wie bei
+Video-Playern — hochkant legte Windy das Bild oben an —, ringsum gleicher Rand nach Leisten, Kameraloch und Eckenradius;
+Zurück beendet es und stellt die Drehung zurück). Das Windy-Logo (target=_blank, Hauptrahmen) geht absichtlich nach außen.
+Windys Symbole im Player lassen sich nicht anpassen (fremder Ursprung). Das × im Kopf steht in der Flex-Zeile
+(`.cam-spieler-kopf .bb-close` statisch) — absolut lief der lange Titel 26 px darunter.
 
 ## Ausschnitt und Menü merken (`sicht…`, 20.11.2026)
 
@@ -768,6 +774,12 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   `sw.js` lässt `/_nativ/` durch. Geprüft am PC: nativ bytegleich zu WASM (1.2 und 1.4), pro Kern 1,2–1,5 × schneller; Lesen der
   Antwort in der Seite bitgleich (Punkte, Raster, Normalen), Rückfall bei 404. Offen am Gerät: ob die WebView die Abrufe aus dem
   Worker wirklich an `shouldInterceptRequest` gibt, und die Zeiten.
+  **01.12.2026 am Xiaomi gemessen** (614_5478, 10,4 Mio. Punkte, ganze Kachel): Ja, die Abrufe kommen an; die App behält ihre
+  Kopie, ein zweites Laden braucht 0,4 s statt 6–26 s Download. Entpacken nativ 1,5 s, aber die 156,8 MB Antwort kamen nur mit
+  27 MB/s in 2,4-KB-Häppchen: `Schnitt extends InputStream` überschrieb `available()` nicht (immer 0). Ab APK 1.6 reicht es an
+  die Datei durch → 0,8 s statt 5,8 s. Damit je Kachel gesamt Nativ 4,8–5,3 s gegen Alle Kerne 8,6–8,8 s (Lesen 3,1–3,8 gegen
+  2,4–2,6 s, der Rest ist `nimm` in JS), Renderer-Spitze ~0,5–0,6 statt ~0,9 GB. 9 Kacheln: 113 s (fast nur Download), App
+  632 MB, Renderer 739 MB, kein Low-Memory-Kill, Ansicht flüssig. Wer neue `InputStream`-Antworten baut: `available()` mitgeben.
 - **Normalen auf allen Kernen** (12.11.2026, überall, nicht nur App): `normalenParallel` teilt die Fläche in Streifen von
   Gitterzeilen mit gleich vielen Punkten, Hilfs-Worker (Auftrag `'normalenTeil'`) bekommen ihren Streifen plus eine Zeile Rand.
   Bitgleich zu `normalenRechnen` (Nachbarn je Zelle in Index-Reihenfolge, Gitterlage vom Ganzen) — den ruft der PW-Viewer
@@ -853,7 +865,9 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   v115, Regen-Modus am Handy (`.regen-modus`, so gewünscht): Startansicht, Messen, Einstellungen weg (offene Messung
   wird beendet), Leiste unten volle Breite; Regen-Knopf oben links, Standort unter dem ×, Tafel klappt von oben auf
   (`.regen-tafel-offen`: Kennzahlen unten und Standort dann aus). Keine Meldung „Bewuchs ausgeblendet“ mehr.
-  Am Handy bleibt das Luftbild fürs Gelände auf 1536 px verkleinert. Am Gerät (Xiaomi, iPhone) noch ungetestet. Höhenraster aus den Bodenpunkten (0,5 m, höchstens 500 Zellen je Seite), Lücken gefüllt, einmal
+  Am Handy bleibt das Luftbild fürs Gelände auf 1536 px verkleinert. Am Xiaomi am 01.12.2026 geprüft: `EXT_color_buffer_float` da (Mali-G925), 86 Bilder/s im Regen, Bedienung mit dem Finger
+  (Start, Klappen, Pause, Von vorn, Überhöhung beim Rollen, Beenden) in Ordnung; iPhone offen. Auf 586_5491 „Tiefste Stelle“ 425 cm (wie
+  die 3,46 m auf 614_5478 ungeklärt). Höhenraster aus den Bodenpunkten (0,5 m, höchstens 500 Zellen je Seite), Lücken gefüllt, einmal
   geglättet. Gebäude als Hindernis aus den **LoD2-Grundrissen** (Dachringe gerastert, bis zum First) — so vom
   Nutzer gewünscht: Die Dachpunkte (Klasse 6) haben Lücken, durch die Wasser ins Haus lief; sie sind nur der
   Rückfall ohne LoD2. Schalter „Als Hindernis | Weglassen“ baut das Raster neu (`lod2Holen` holt das LoD2 einmal
@@ -903,7 +917,11 @@ Drehen+Zoomen+Schieben mit Zittern ≤ 1,3 px in der Geste, ≤ 1,1 px beim Losl
 schneller (40 statt 19), aber mitten in der Geste weit neben den Punkten; SVG bleibt genau. **Schwarze Ecken** (30.11.2026): Während
 einer Drehung rechnet MapLibre auf einem Quadrat in Diagonalgröße (`glDrehFlaeche`, Pixeldichte so gesenkt, dass die Zahl der
 Bildpunkte gleich bleibt, 400 ms nach dem letzten Schritt zurück); Leaflet-Ebenen laden alle 300 ms nach (`gitterNachladen`).
-Am Handy noch nicht nachgemessen.
+Am Xiaomi am 01.12.2026 nachgemessen (Zweifinger-Drehung über CDP, Zeitreihe): an geladenen Stellen keine Ecken; an frischen
+Stellen ~1 s ein Dreieck im Grundton, nach 2,4 s gefüllt — Ladezeit des Luftbilds, nicht die Fläche. **CDP-Gesten in einer
+Sitzung** ausführen: Ein touchStart ohne touchEnd derselben Verbindung bleibt hängen, danach nimmt der WebView keine Finger mehr an
+(Seite neu laden hilft). Kompass: Nach dem Kaltstart hat die Seite bis zum ersten Tipp keinen Fokus und Chromium liefert keine
+Sensorwerte — egal, weil Abstecken den Kompass aus einem Tipp startet.
 **KML weit draußen** (30.11.2026, so gewünscht): je Datei `akte.ansicht` 'weg' (nicht im Bild, nicht in der Karte) |
 'sammel' (kleiner als `KML_SAMMEL_PX`, ein Symbol `.kml-sammel` mit Anzahl, Tipp zoomt hin) | 'voll' (`kmlAnsichtAkte`, bei
 zoomend/moveend). Vorher hingen in Kempten alle 66 Würzburger Punkte in der Karte und wurden bei jedem Schritt neu gesetzt.
