@@ -2828,3 +2828,9 @@ body { font-variant-numeric: tabular-nums; }
 
 /* KML-Symbole beim Ende einer Drehung ohne Übergang neu setzen (kmlDrehBinden in app.js) */
 .ohne-uebergang .leaflet-marker-icon { transition: none !important; }
+
+/* Hinweise: Versionszeile oben, Quellen eingeklappt (02.12.2026) */
+.hw-version strong { font-variant-numeric: tabular-nums; }
+.hw-quellen { margin-top: 4px; }
+.hw-quellen > summary { cursor: pointer; font-size: .74rem; color: var(--muted); margin-bottom: 8px; }
+.hw-quellen > summary:hover { color: var(--text); }

@@ -462,6 +462,10 @@ umbauen — das lieferte je nach Zellgröße verschieden viele Punkte (README).
 
 ## Menü (Einstellungen), Oktober 2026
 
+- **Hinweise seit 02.12.2026 kurz** (so gewünscht): oben „Topovo vNNN“ (`#appVersion`, `versionZeigen` liest
+  `VERSION` aus sw.js, offline aus dem Shell-Cache — keine zweite Stelle zum Hochzählen), Impressum, Quellcode;
+  dann nur Bedienung (Verweis auf Tour und die `?` der Leisten), Mehrere Achspunkte, Genauigkeit. Quellen und
+  Lizenzen eingeklappt (`.hw-quellen`). Keine Funktionsbeschreibungen mehr dort — die stehen in den Leisten-Hilfen.
 - Reihenfolge: Karte, Wetter, KML, Eigener WMS-Layer, Hinweise. **Seit 30.11.2026 kein Abschnitt „Ansicht“
   mehr:** Automatisch/Hell/Dunkel stehen als „Erscheinungsbild“ (`#themaZeile`) unten in „Karte“, vor der
   Erklärung — der eigene Abschnitt belegte für drei Knöpfe einen Platz in der Symbolspalte. Ein gemerkter

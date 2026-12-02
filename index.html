@@ -534,66 +534,21 @@
 
     <details class="sheet-sec" data-sec="hinweise">
       <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.8v5.7"/><circle class="voll" cx="12" cy="7.7" r="1.1"/></svg><h2>Hinweise</h2></summary>
-      <p class="fine"><strong>Mehrere Achspunkte auf einmal.</strong> Es dürfen mehrere Angaben
-      stehen, getrennt durch <code>&amp;</code> oder ein Leerzeichen — etwa
-      <code>5100 1,304 &amp; 2,5 &amp; 14+250</code>. Alle werden gerechnet, stehen mit ihrem
-      Kilometer auf der Karte und lassen sich über die Zeile in der unteren Leiste oder durch
-      Antippen des Pins durchgehen. Höchstens 20 auf einmal. Auf dem Handy am besten in die
-      Suchzeile oben tippen: Die hat eine vollständige Tastatur, der Zahlenblock am
-      Kilometerfeld hat weder <code>&amp;</code> noch Leertaste.</p>
-      <p class="fine"><strong>Tour.</strong> Das <em>?</em> unten links neben dem © führt Schritt für
-      Schritt durch die App und zeigt dabei live vor, was es erklärt — mit Netz sucht es eine
-      Beispielstrecke und zeichnet das Profil am Gleis. Escape oder × beendet sie jederzeit. Die
-      Leisten von Profil, Profilmappe, Polygon, Abstand und Abstecken haben oben rechts ein eigenes
-      <em>?</em>, das genau diese Leiste Knopf für Knopf erklärt.</p>
-      <p class="fine"><strong>Polygon und Abstand.</strong> Unter <em>Polygon aus Punkten</em> stehen an
-      jedem Abschnitt die Länge und unten die Summe; ab drei Punkten schließt ein Tipp auf den ersten
-      Punkt (gestrichelter Ring) die Fläche, dann stehen Fläche und Umfang da. Jeder Punkt lässt sich
-      ziehen. <em>Abstand</em> misst vom Startpunkt zum Fadenkreuz, während die Karte geschoben wird (mit der Maus zum Mauszeiger);
-      <em>Mitte</em> und <em>Standort</em> setzen den Start aufs Fadenkreuz bzw. den eigenen Standort.
-      Kilometersteine und KML-Punkte werden gefangen. Gerechnet wird auf dem Ellipsoid.</p>
-      <p class="fine"><strong>Profil.</strong> Der Messknopf rechts unten öffnet ein kleines Menü;
-      unter <em>Profil</em> Punkte antippen — ab zwei Punkten steht der Geländeschnitt aus dem DGM1
-      (1&nbsp;m Gitter) unten, in Bayern, Baden-Württemberg und NRW; in Tschechien aus dem DMR 5G
-      des ČÚZK, dort in Bpv statt NHN. Ein Finger auf dem Diagramm zeigt die Stelle auf der Karte.
-      Gezeichnet wird unüberhöht; der Regler <em>Überhöht</em> streckt die Höhen, bis das Bild die
-      Leiste füllt.
-      <em>Oberfläche DOM20</em> legt Gebäude und Bewuchs als gestrichelte Linie dazu; der Knopf
-      nennt vorher die Datenmenge. In Baden-Württemberg ist es das DOM1 (1&nbsp;m Raster) — die Leiste
-      nennt dort das Jahr der Befliegung. Geladene Geländekacheln bleiben auf dem Gerät und
-      sind danach auch ohne Netz da. Die Knöpfe −10 bis +10 schieben den Schnitt parallel zur Seite
-      (plus nach links von A&nbsp;→&nbsp;B); oben steht der Versatz, ein Tipp darauf holt die
-      getippte Linie zurück.</p>
-      <p class="fine"><strong>Profil am Gleis.</strong> Der orange Knopf im Ergebnis zeichnet den
-      Querschnitt senkrecht zum Gleis — links und rechts gelten in Richtung steigender Kilometer.
-      Die Knöpfe darunter springen 1, 5 oder 10&nbsp;m die Kilometrierung entlang, am Rechner auch
-      ← und → (mit Umschalt 10&nbsp;m). Der Regler <em>Breite</em> stellt 10 bis 200&nbsp;m zu jeder
-      Seite ein.
-      <em>Längs</em> zeigt das Gelände am Gleis entlang mit der mittleren Neigung in Promille,
-      10-fach überhöht. Die Lage auf dem Gleis ist dieselbe wie beim Suchergebnis; wo die Steine
-      ungleichmäßig oder auf verschiedenen Gleisen stehen, schwankt die Schrittweite.</p>
-      <p class="fine"><strong>Gebäude.</strong> <em>Gebäude</em> in der Legende legt das amtliche
-      3D-Gebäudemodell LoD2 in den Schnitt: graue Blöcke mit Dachform, ein Finger darauf nennt Art,
-      Höhe und, wo vorhanden, die Adresse. Quer am Gleis steht der Abstand von der Gleisachse zur
-      nächsten Wand. Geladen wird in Bayern je 2-km-Kachel, gepackt meist unter 1&nbsp;MB, in
-      Baden-Württemberg je Kilometer, gepackt 2–5&nbsp;MB; danach liegt sie auf dem Gerät.</p>
-      <p class="fine"><strong>Als PDF teilen.</strong> Das Teilen-Zeichen oben in der Profilleiste
-      macht eine Seite A4 quer: Profil, Luftbild mit Schnittlinie, Kennwerte, Quellen. Quer am Gleis
-      geht auch eine Serie, ±50&nbsp;m alle 10&nbsp;m, alle Schnitte im selben Höhenfenster. Auf dem
-      Handy öffnet sich das Teilen-Menü, am Rechner wird gespeichert.</p>
-      <p class="fine"><strong>Höhe.</strong> Unter dem Ergebnis, in den Sprechblasen und beim
-      Abstecken steht die Geländehöhe aus dem DGM1 in Metern über Normalhöhennull. In Bayern holt die
-      App dafür nur ein Stück der Geländekachel, rund 25&nbsp;kB. In Baden-Württemberg gibt es die
-      Kacheln nur gepackt, dort kommt der ganze Kilometer, rund 3&nbsp;MB; danach liegt er auf dem Gerät.</p>
-      <p class="fine"><strong>Kilometrierung.</strong> Zuerst nach den offenen Infrastrukturdaten
-      der DB InfraGO (Stand Mai 2026): An rund 6000 Bahnübergängen nachgemessen liegt ein
-      Kilometer typisch 2–3&nbsp;m, im ungünstigen Zehntel 6&nbsp;m daneben. Wo InfraGO eine
-      Strecke nicht kennt — andere Betreiber, Werks- und Straßenbahnen —, rechnet die App mit den
-      in OpenStreetMap erfassten Kilometersteinen, typisch 10&nbsp;m, im ungünstigen Zehntel
-      gut 40&nbsp;m daneben.</p>
-      <p class="fine"><strong>Keine amtliche Auskunft.</strong> Auch mit den InfraGO-Daten taugen die
-      Positionen zur Verortung im Gelände — nicht für Vermessung, Disposition oder
-      sicherheitsrelevante Entscheidungen.</p>
+      <p class="fine hw-version"><strong>Topovo <span id="appVersion">–</span></strong> ·
+      <a href="impressum.html">Impressum &amp; Datenschutz</a> ·
+      <a href="https://github.com/steidlmichael2000-stack/topovo" target="_blank" rel="noopener">Quellcode</a></p>
+      <p class="fine"><strong>Bedienung.</strong> Das <em>?</em> unten links neben dem © führt
+      Schritt für Schritt durch die App. Jede Leiste — Profil, Mappe, Polygon, Abstand, Abstecken,
+      Laser, Route — erklärt sich über ihr eigenes <em>?</em> oben rechts.</p>
+      <p class="fine"><strong>Mehrere Achspunkte.</strong> Angaben mit <code>&amp;</code> oder
+      Leerzeichen trennen, etwa <code>5100 1,304 &amp; 2,5</code>, höchstens 20. Am Handy in die
+      Suchzeile tippen, der Zahlenblock hat kein <code>&amp;</code>.</p>
+      <p class="fine"><strong>Genauigkeit.</strong> Kilometer nach den Infrastrukturdaten der DB
+      InfraGO liegen typisch 2–3&nbsp;m daneben, nach OSM-Kilometersteinen (andere Betreiber,
+      Werks- und Straßenbahnen) typisch 10&nbsp;m. Keine amtliche Auskunft: zum Verorten im
+      Gelände, nicht für Vermessung oder sicherheitsrelevante Entscheidungen.</p>
+      <details class="hw-quellen">
+        <summary>Quellen und Lizenzen</summary>
       <p class="fine">Kilometrierung und Betriebsstellen: DB InfraGO, Infrastrukturdaten
       (<a href="https://mobilithek.info/" target="_blank" rel="noopener">Mobilithek</a>, CC BY 4.0), bearbeitet ·
       Daten © OpenStreetMap-Mitwirkende · Abfrage über die OpenRailwayMap-API ·
@@ -630,8 +585,7 @@
       Die genannten Stellen unterstützen Topovo nicht und haften nicht für die Daten; die Daten
       kommen ohne Gewähr. Wer seine Nennung entfernt haben möchte, schreibt an
       <a href="mailto:kontakt.topovo@gmail.com">kontakt.topovo@gmail.com</a>.</p>
-      <p class="fine"><a href="impressum.html">Impressum &amp; Datenschutz</a> ·
-      <a href="https://github.com/steidlmichael2000-stack/topovo" target="_blank" rel="noopener">Quellcode auf GitHub</a></p>
+      </details>
     </details>
 
   </div>

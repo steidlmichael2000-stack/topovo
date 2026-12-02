@@ -16521,6 +16521,29 @@ function boot() {
   if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* Offlinebetrieb ist optional */ });
   }
+  versionZeigen();
+}
+
+/* Versionsnummer in den Hinweisen. Einzige Quelle bleibt VERSION in sw.js — sonst
+ * müsste man bei jedem Stand zwei Stellen hochzählen. Mit Netz aus sw.js selbst (die
+ * eigenen Dateien kommen ohnehin „erst Netz“, das ist also der Stand, der läuft),
+ * ohne Netz aus dem Namen des Shell-Caches. */
+async function versionZeigen() {
+  const el = $('#appVersion');
+  if (!el) return;
+  let v = null;
+  try {
+    const t = await (await fetch('sw.js', { cache: 'no-store' })).text();
+    v = (t.match(/const VERSION = '(v\d+)'/) || [])[1];
+  } catch { /* offline */ }
+  if (!v && window.caches) {
+    try {
+      const n = (await caches.keys()).map(k => (k.match(/^topovo-shell-(v\d+)$/) || [])[1])
+        .filter(Boolean).sort((a, b) => b.slice(1) - a.slice(1));
+      v = n[0];
+    } catch { /* kein Cache-Zugriff */ }
+  }
+  if (v) el.textContent = v;
 }
 
 document.addEventListener('DOMContentLoaded', boot);
