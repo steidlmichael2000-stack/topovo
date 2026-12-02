@@ -943,6 +943,8 @@ Halten mit 0,7 px Zittern 0 Stufenwechsel, 0 Namenwechsel (vorher 25–30 bzw. 3
 liegen Luftbild und Bahn-Layer im Mittel 2–5 px auseinander; eine nachgerechnete CSS-Bahn statt `easeTo` war nicht messbar
 besser (Zeitversatz CSS/MapLibre, nicht die Bahn). Bekannt, nicht angefasst: Ein dritter Finger mitten in der Drehung beendet
 die Geste (leaflet-rotate), danach drehen die zwei übrigen nicht weiter.
+**Zoomgrenzen fest 3–22** (02.12.2026): `maxZoom: 22, minZoom: 3` in den Kartenoptionen (unter 3 lag MapLibre bis 136 px daneben). Vorher kam die Grenze nur aus den Kachelebenen;
+ohne Bahn-Layer (Grund aus MapLibre) war sie unendlich, die Maßstabspille lief beim Reinzoomen endlos weiter, das Bild nicht.
 **KML weit draußen** (30.11.2026, so gewünscht): je Datei `akte.ansicht` 'weg' (nicht im Bild, nicht in der Karte) |
 'sammel' (kleiner als `KML_SAMMEL_PX`, ein Symbol `.kml-sammel` mit Anzahl, Tipp zoomt hin) | 'voll' (`kmlAnsichtAkte`, bei
 zoomend/moveend). Vorher hingen in Kempten alle 66 Würzburger Punkte in der Karte und wurden bei jedem Schritt neu gesetzt.

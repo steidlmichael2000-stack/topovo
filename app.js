@@ -2798,6 +2798,13 @@ function initMap() {
   const sicht = sichtLesen();
   map = L.map('map', {
     zoomControl: false, attributionControl: true, tap: true,
+    /* Feste Grenze (02.12.2026): Ohne sie nimmt Leaflet die höchste maxZoom der Kachelebenen —
+     * und ist keine an (Bahn-Layer aus, Grund aus MapLibre), gibt es gar keine. Dann zoomte die
+     * Karte mit zwei Fingern unbegrenzt weiter, das Bild stand bei MapLibres Grenze still, nur
+     * der Maßstab lief „bis ins Unermessliche“. 22 = alle Ebenen, MapLibre maxZoom 21 + 1.
+     * Unten 3: Darunter kommt MapLibre nicht mehr mit (passt die Welt ins Bild) — bei 0–2 lagen
+     * Luftbild und Straßen bis 136 px neben Bahn-Layer und Pins. Bei 3 sieht man ganz Europa. */
+    maxZoom: 22, minZoom: 3,
     // Drehung über leaflet-rotate; eigener Nordknopf statt des mitgelieferten
     rotate: true, rotateControl: false, touchRotate: true,
     bearing: sicht && Number.isFinite(sicht.b) ? sicht.b : 0
