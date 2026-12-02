@@ -931,6 +931,18 @@ Stellen ~1 s ein Dreieck im Grundton, nach 2,4 s gefüllt — Ladezeit des Luftb
 Sitzung** ausführen: Ein touchStart ohne touchEnd derselben Verbindung bleibt hängen, danach nimmt der WebView keine Finger mehr an
 (Seite neu laden hilft). Kompass: Nach dem Kaltstart hat die Seite bis zum ersten Tipp keinen Fokus und Chromium liefert keine
 Sensorwerte — egal, weil Abstecken den Kompass aus einem Tipp startet.
+**Finger liegen lassen** (02.12.2026, vom Nutzer gefunden: „drehen, rauszoomen, halten — zuckt“). Fünf Teile:
+(1) **Doppelter Zweifinger-Zoom:** Leaflets eigener TouchZoom blieb neben leaflet-rotates TouchGestures eingeschaltet
+(gleicher Handlername, beide Init-Hooks laufen) und rechnete die Mitte ohne Drehung; beim Loslassen zwei `zoomanim` auf
+verschiedene Mitten. `leafletZweifingerZoomAus` schaltet ihn ab. (2) **Totzone** `FINGER_TOTZONE` 1,5 px je Finger im
+Gestenhandler — Zittern bewegt die Karte nicht. (3) `kachelStufeHysterese` (Leaflet, `KACHEL_HYST` 0,2) und
+(4) `glStufeHysterese` (MapLibre: je Quelle `roundZoom` so, dass die letzte Stufe bleibt; hängt an `style.tileManagers` und
+`update` von MapLibre 6.10) gegen Stufenkippen bei langsamer echter Bewegung an einer Grenze. (5) Zeitgesteuerte Enden
+(`glDrehFlaeche`, KML-Block) warten, solange `fingerDreht()`. Gemessen mit Touch-Ereignissen per `new Touch`/`TouchEvent`:
+Halten mit 0,7 px Zittern 0 Stufenwechsel, 0 Namenwechsel (vorher 25–30 bzw. 35). **Nicht ändern lohnt:** Beim Einrasten
+liegen Luftbild und Bahn-Layer im Mittel 2–5 px auseinander; eine nachgerechnete CSS-Bahn statt `easeTo` war nicht messbar
+besser (Zeitversatz CSS/MapLibre, nicht die Bahn). Bekannt, nicht angefasst: Ein dritter Finger mitten in der Drehung beendet
+die Geste (leaflet-rotate), danach drehen die zwei übrigen nicht weiter.
 **KML weit draußen** (30.11.2026, so gewünscht): je Datei `akte.ansicht` 'weg' (nicht im Bild, nicht in der Karte) |
 'sammel' (kleiner als `KML_SAMMEL_PX`, ein Symbol `.kml-sammel` mit Anzahl, Tipp zoomt hin) | 'voll' (`kmlAnsichtAkte`, bei
 zoomend/moveend). Vorher hingen in Kempten alle 66 Würzburger Punkte in der Karte und wurden bei jedem Schritt neu gesetzt.

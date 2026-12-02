@@ -2074,6 +2074,7 @@ let pointMarker = null;
  * weiter —, und beim Überschreiten wird _startBearing so verschoben, dass die
  * Rechnung der Bibliothek genau beim aktuellen Winkel ansetzt. */
 const DREH_SCHWELLE = 15;
+const FINGER_TOTZONE = 1.5;   // px je Finger, darunter gilt eine Bewegung als Zittern
 
 /** Dreht gerade eine Zweifingergeste (Finger liegen auf, Schwelle überschritten)? */
 const fingerDreht = () => {
@@ -2096,11 +2097,25 @@ function drehSchwelleEinbauen() {
       !this._map._animatingZoom && !this._zooming && !this._rotating;
     start.call(this, e);
     if (!neu) return;
+    this._fingerZuletzt = null;
     this._drehWartet = !!this._rotating;
     if (this._drehWartet) this._rotating = false;
   };
 
   G._onTouchMove = function (e) {
+    /* Totzone (02.12.2026): Liegen die Finger still auf, zittern sie trotzdem um Bruchteile
+     * eines Pixels. Jeder dieser Schritte drehte und zoomte die Karte ein wenig — Kachelstufen
+     * kippten, Namen blinkten, „alles zuckt“. Bewegt sich keiner der beiden Finger um
+     * FINGER_TOTZONE gegen den zuletzt angewandten Stand, bleibt die Karte stehen. */
+    if (e.touches && e.touches.length === 2 && (this._zooming || this._rotating || this._drehWartet)) {
+      const a = [e.touches[0], e.touches[1]].map(t => L.point(t.clientX, t.clientY));
+      const z = this._fingerZuletzt;
+      if (z && a[0].distanceTo(z[0]) < FINGER_TOTZONE && a[1].distanceTo(z[1]) < FINGER_TOTZONE) {
+        L.DomEvent.preventDefault(e);
+        return;
+      }
+      this._fingerZuletzt = a;
+    }
     if (this._drehWartet && e.touches && e.touches.length === 2) {
       const m = this._map;
       const v = m.mouseEventToContainerPoint(e.touches[0])
@@ -2121,6 +2136,47 @@ function drehSchwelleEinbauen() {
   G._onTouchEnd = function (e) {
     this._drehWartet = false;
     ende.call(this, e);
+  };
+}
+
+/* Doppelter Zweifinger-Zoom (02.12.2026 gefunden): Leaflet meldet beim Laden seinen eigenen
+ * TouchZoom an, leaflet-rotate danach unter demselben Namen seinen TouchGestures. Beim Anlegen
+ * der Karte laufen beide Anmeldungen — map.touchZoom zeigt nur auf den zweiten, der erste bleibt
+ * aber eingeschaltet und hört weiter auf touchstart. Jede Zweifingergeste rechneten so zwei
+ * Handler: Leaflets eigener kennt keine Drehung und setzte die Mitte anders, beim Loslassen
+ * starteten zwei Zoom-Animationen auf verschiedene Mitten. Gedreht hieß das: Die Karte zuckte
+ * beim Halten (wenn Leaflet-rotate einen Schritt ausließ, setzte sich der andere durch) und
+ * beim Einrasten. Der verwaiste Handler wird deshalb abgeschaltet. */
+function leafletZweifingerZoomAus() {
+  for (const h of map._handlers || []) {
+    if (h !== map.touchGestures && h !== map.touchZoom && typeof h._onTouchStart === 'function' &&
+        !(h instanceof L.Map.TouchGestures) && h._enabled) h.disable();
+  }
+}
+
+/* Kachelstufe mit Hysterese (02.12.2026): Leaflet nimmt für die Kacheln die gerundete Zoomstufe.
+ * Hält man nach einem Zweifinger-Zoom die Finger bei etwa 14,5 still, kippt schon das Zittern
+ * der Finger (±1 %) die Rundung — nachgestellt 30 Stufenwechsel in 1,8 s, jeder bricht das Laden
+ * ab und baut das Gitter neu: „dreht, zoomt raus, hält — alles zuckt“. Während einer Geste
+ * (nur dann ruft Leaflet _setView mit noUpdate) wechselt die Stufe deshalb erst, wenn der Zoom
+ * KACHEL_HYST über die halbe Stufe hinaus ist. Am Ende der Geste rastet Leaflet ohne noUpdate
+ * ein und setzt die richtige Stufe. */
+const KACHEL_HYST = 0.2;
+
+function kachelStufeHysterese() {
+  const G = L.GridLayer.prototype;
+  if (G._stufeHyst) return;
+  G._stufeHyst = true;
+  const setView = G._setView;
+  G._setView = function (center, zoom, noPrune, noUpdate) {
+    if (noUpdate && this._tileZoom !== undefined && this.options.updateWhenZooming &&
+        Math.abs(zoom - this._tileZoom) < 0.5 + KACHEL_HYST) {
+      // Leaflet wechselt die Stufe nur bei updateWhenZooming — kurz aus, dann bleibt sie
+      this.options.updateWhenZooming = false;
+      try { return setView.call(this, center, zoom, noPrune, noUpdate); }
+      finally { this.options.updateWhenZooming = true; }
+    }
+    return setView.apply(this, arguments);
   };
 }
 
@@ -2513,6 +2569,38 @@ function glZoomGleiten(ev) {
   });
 }
 
+/* Kachelstufe in MapLibre mit Hysterese (02.12.2026). MapLibre nimmt ungeneigt fest
+ * floor (Vektor) bzw. round (Raster) der Zoomstufe. Hält man die Finger nach einem
+ * Zweifinger-Zoom genau an einer ganzen Stufe, kippt das Zittern das bei jedem Schritt
+ * — nachgestellt 25 Stufenwechsel in 1,5 s, die Straßennamen sprangen zwischen 5 und
+ * 10 sichtbaren hin und her. Je Quelle wird deshalb vor jedem update gewählt, ob
+ * ab- oder aufgerundet wird: so, dass die zuletzt gezeigte Stufe bleibt, wenn eine
+ * der beiden Rundungen sie noch trifft. Die Stufe wechselt damit beim Rauszoomen erst
+ * eine halbe Stufe später, beim Reinzoomen wie bisher. Ganzzahlige Zoomstufen (jede
+ * Ruhelage, Leaflet rastet ein) ergeben mit beiden Rundungen dasselbe — nur in der
+ * Geste ändert sich etwas. Sitzt am Prototyp der Kachelverwaltung (style.tileManagers,
+ * MapLibre 6.10); wer MapLibre erneuert, prüft, dass update und roundZoom noch so heißen. */
+function glStufeHysterese() {
+  const tm = gl && gl.style && gl.style.tileManagers;
+  const eine = tm && Object.values(tm)[0];
+  if (!eine) return;
+  const P = Object.getPrototypeOf(eine);
+  if (P._stufeHyst || typeof P.update !== 'function') return;
+  P._stufeHyst = true;
+  const update = P.update;
+  P.update = function (tr, gelaende) {
+    const q = this._source;
+    if (q && !this.usedForTerrain && q.tileSize && tr && Number.isFinite(tr.zoom)) {
+      if (q._rundenEigen === undefined) q._rundenEigen = !!q.roundZoom;
+      const z = tr.zoom + Math.log2(tr.tileSize / q.tileSize);
+      const ab = Math.floor(z), auf = Math.round(z), alt = this._stufeZuletzt;
+      q.roundZoom = alt === ab ? false : alt === auf ? true : q._rundenEigen;
+      this._stufeZuletzt = q.roundZoom ? auf : ab;
+    }
+    return update.apply(this, arguments);
+  };
+}
+
 /* Verblassen. Die dunkle Karte ist ein fertiger Stil: dort wird die ganze
  * Fläche durchscheinend, mit Weiß darunter. Beim Bild wirkt die Deckkraft im
  * Stil nur aufs Bild (glStil) — Straßen und Namen bleiben kräftig. */
@@ -2551,6 +2639,7 @@ async function glLaden() {
         ...glLage()
       });
       gl.on('styleimagemissing', glGipfelBild);
+      gl.on('styledata', glStufeHysterese);
       gl.on('error', ev => { if (ev.sourceId) { glFehlerQuellen.add(ev.sourceId); kachelnNeuSpaeter(); } });
       glDeckungSetzen();
       return gl;
@@ -2705,6 +2794,7 @@ function sichtMenueWieder() {
 
 function initMap() {
   drehSchwelleEinbauen();
+  kachelStufeHysterese();
   const sicht = sichtLesen();
   map = L.map('map', {
     zoomControl: false, attributionControl: true, tap: true,
@@ -2712,6 +2802,7 @@ function initMap() {
     rotate: true, rotateControl: false, touchRotate: true,
     bearing: sicht && Number.isFinite(sicht.b) ? sicht.b : 0
   }).setView(sicht ? [sicht.lat, sicht.lon] : [51.1, 10.3], sicht ? sicht.z : 6);
+  leafletZweifingerZoomAus();
   map.on('moveend', () => { clearTimeout(sichtUhr); sichtUhr = setTimeout(sichtMerken, 600); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) sichtMerken(); });
   window.addEventListener('pagehide', sichtMerken);
