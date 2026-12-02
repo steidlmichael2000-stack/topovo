@@ -2075,6 +2075,12 @@ let pointMarker = null;
  * Rechnung der Bibliothek genau beim aktuellen Winkel ansetzt. */
 const DREH_SCHWELLE = 15;
 
+/** Dreht gerade eine Zweifingergeste (Finger liegen auf, Schwelle überschritten)? */
+const fingerDreht = () => {
+  const g = map && map.touchGestures;
+  return !!(g && g._rotating && g._moved);
+};
+
 function drehSchwelleEinbauen() {
   const G = L.Map.TouchGestures && L.Map.TouchGestures.prototype;
   if (!G || G._drehSchwelle) return;
@@ -2578,10 +2584,18 @@ function glDrehFlaeche(an) {
   glNachziehen();
 }
 function glDrehBinden() {
+  /* Liegen die Finger nach dem Drehen still auf (02.12.2026), kommen nur noch vereinzelte
+   * Zitterschritte. Die Ruhe von 400 ms schaltete die Fläche dann zwischen groß/unscharf und
+   * normal/scharf hin und her — jedes Mal ein resize von MapLibre, „alles zuckt“. Solange die
+   * Finger drehen, bleibt sie deshalb groß; erst nach dem Loslassen zurück. */
+  const ruhe = () => {
+    if (fingerDreht()) glGrossRuhe = setTimeout(ruhe, 400);
+    else glDrehFlaeche(false);
+  };
   map.on('rotate', () => {
     glDrehFlaeche(true);
     clearTimeout(glGrossRuhe);
-    glGrossRuhe = setTimeout(() => glDrehFlaeche(false), 400);
+    glGrossRuhe = setTimeout(ruhe, 400);
   });
 }
 
@@ -3012,9 +3026,12 @@ function kmlDrehBinden() {
       pane.style.transformOrigin = `${kmlDreh.O.x}px ${kmlDreh.O.y}px`;
     }
     nachziehen();
-    // setBearing allein (Nordknopf, Kompass) meldet kein Ende — nach kurzer Ruhe selbst beenden
+    /* setBearing allein (Nordknopf, Kompass) meldet kein Ende — nach kurzer Ruhe selbst beenden.
+     * Nicht, solange Finger drehen und nur stillliegen: sonst setzte jede Pause alle Symbole neu
+     * und die nächste Zitterbewegung band sie wieder als Block. */
+    const ruhe = () => { if (fingerDreht()) kmlDrehRuhe = setTimeout(ruhe, 150); else ende(); };
     clearTimeout(kmlDrehRuhe);
-    kmlDrehRuhe = setTimeout(ende, 150);
+    kmlDrehRuhe = setTimeout(ruhe, 150);
   });
   map.on('rotateend zoomanim zoomend moveend viewreset', ende);
 }
