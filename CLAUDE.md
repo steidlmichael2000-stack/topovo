@@ -552,6 +552,16 @@ MESSWERK bleibt, aber gerundet und mit Glas. Alles hängt an Tokens oben in `sty
 - Aufklapp-Animationen (`von-oben`, `von-unten`, `vom-knopf`, `einblenden`, Kurve `--auf`) nur mit
   transform/opacity, sonst stimmen die Höhen in `updateBH` nicht. Die Tour misst nach `animationend`.
 
+**Feinschliff nach „unslop“** (02.12.2026, v175): Schriftgewichte nur 400/500/600 (600 für kleine Schrift direkt auf
+Karte/Luftbild und seltene Betonung), keine Großbuchstaben-Labels mit Sperrung mehr (normale Schreibweise, etwas größer),
+`--gap` 12 statt 10 px. Glas, Rundung und Knöpfe ohne Rahmen bleiben (der Skill würde Glas streichen — bewusst nicht).
+**Runde Kartenknöpfe am Handy** (unter 1010 px): Laser-, Mess- und Standortknopf in derselben Farbe (`--muted`) und
+Strichstärke 1,9; Laser-Symbol per `translate(0 -1.85)` mittig, Lineal neu (auch `#werkzeugMessBtn`). Läuft Messen,
+Profil, Mappe oder die Laserauswahl, sind **alle** Kreise der Säule weg (`body.kreise-mess`/`.kreise-laser` aus
+`syncButtons`), beendet wird über das × der Leiste. **Nord oben rechts unter der Suchzeile** (wie Apple/Google Maps),
+weg bei offenen Vorschlägen, Radar, Routenkopf oder Menü. Verworfen: Nord unten links über dem ©-Kasten, ©-Pille mittig
+mit Nord auf der Grundlinie, der aktive Knopf auf die Grundlinie gerutscht.
+
 **Symbole auf Knöpfen** (11.11.2026, so gewünscht): `data-ik="name"` am Knopf, das Symbol kommt als
 `::before`-Maske in `currentColor` aus den Regeln `[data-ik="…"]` am Ende von `style.css` (Strich 24er-Raster,
 erzeugt aus SVG-Pfaden). Als Pseudo-Element bleibt es stehen, wenn JS den Text per `textContent` tauscht.

@@ -15956,6 +15956,9 @@ function syncButtons() {
     const k = $(id);
     if (k) { k.classList.toggle('is-on', laserAn); k.setAttribute('aria-pressed', String(laserAn)); }
   }
+  // Handy: Beim Messen bzw. bei den Laserpunkten bleibt rechts nur der eigene Kreis (style.css)
+  document.body.classList.toggle('kreise-mess', messModus || profModus || mappeOffen);
+  document.body.classList.toggle('kreise-laser', laserAn);
 
   const kn = $('#kmlNamenBtn');
   if (kn) kn.classList.toggle('is-on', prefs.kmlNamen !== false);
