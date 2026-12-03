@@ -672,6 +672,14 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (`baumKlassen: []`), Rauschen startet aus. Land je Kachel nach `laender-grenzen.json` (`laserLandVon`) — NRW schickt für
   Kacheln außerhalb ein 404 **ohne** CORS-Kopf, der Browser sähe nur einen Netzfehler. Neues Land: Eintrag in
   `LASER_LAENDER`, Klassen nach der Produktbeschreibung prüfen, nicht raten.
+- **Schnellzugriff** (v183, 03.12.2026, so gewünscht): Einstellungen, letzter Abschnitt `data-sec="schnell"`. `SCHNELL` in
+  app.js (loc, mess, laser = feste Knöpfe aus index.html; radar, cam, ifg, stil = `.mapkreis` aus `schnellBauen`),
+  `prefs.schnell` von unten nach oben, höchstens 5. Platz per `--platz` (`body :is(...)`, sonst gewann die spätere
+  `.maplaser`-Regel). Liste wie Kontrollzentrum: oben gewählt (oben = oben), nur − nimmt heraus, Ziehen sortiert
+  (Fingerbindung an `#schnellListe`, nicht an die umgehängte Zeile; der Griff ist ein wirkungsloser Knopf, weil
+  Android Tipps aufs nächste antippbare Element rückt). Bei offenem Menü treten verdeckte Knöpfe zurück
+  (`schnellMenuePruefen`, ResizeObserver). Kartenstil: `kartenstilAuf` mit runden Vorschauen, nur Karten, die es an
+  der Mitte gibt (Landesgrenzen). Radar-Symbol: Regenwolke.
 - **Überlagerungen** (v182, 03.12.2026): Webcam-Tipp geht wie alle Marken an `tippZiel()` (Laser, Messen, Profil,
   Route); Player schließt die Blase, Hintergrund 55 % + Unschärfe. `toast()` setzt sich unter Radar/Routenkopf.
   `blasenRand()` für alle Sprechblasen (unten am Handy `--bh`, am Desktop `untenBelegt()`). Nordpfeil am Handy

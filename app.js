@@ -2049,6 +2049,7 @@ let prefs = {
   gpUeberLaengs: 10,                     // Profil am Gleis, längs: eigene Überhöhung
   mappeText: '', mappeBreite: 50, mappeUeber: 1, mappeGeb: false, mappeDom: false,   // Profilmappe
   tourAngeboten: false,                  // die Tour wurde beim ersten Start schon einmal angeboten
+  schnell: ['loc', 'mess', 'laser'],     // Schnellzugriff am Handy: runde Knöpfe rechts, von unten nach oben (SCHNELL)
   // nur Adresse und Layer, nie Zugangsdaten; kachel = { quelle, vorlage, maxZoom } bei WMTS, XYZ und TileJSON
   wms: { url: '', layers: '', opacity: 75, on: false, kachel: null }
 };
@@ -16585,7 +16586,230 @@ function applyPalette() {
   if (routeAn) routeZeichnen();     // die Linie trägt die Signalfarbe als festen Wert
 }
 
+/* ---------- Schnellzugriff (03.12.2026, so gewünscht) ----------
+ * Die runden Knöpfe rechts unten am Handy: welche dastehen, wählt man in den Einstellungen.
+ * Reihenfolge von unten nach oben wie in SCHNELL. Standort, Messen und Laserpunkte sind die
+ * festen Knöpfe aus index.html (nur ein- und ausgeblendet), die übrigen baut schnellBauen.
+ * Am Desktop (ab 1010 px) gilt das nicht: dort stehen die Werkzeuge in der Symbolspalte. */
+const SCHNELL = [
+  { id: 'loc', name: 'Standort', el: '#mapLocBtn' },
+  { id: 'mess', name: 'Messen', el: '#mapMessBtn' },
+  { id: 'laser', name: 'Laserpunkte', el: '#mapLaserBtn' },
+  { id: 'radar', name: 'Regenradar', ik: 'radar', an: () => auflageGewaehlt('radar'), tun: () => toggleOverlay('radar') },
+  { id: 'cam', name: 'Webcams', ik: 'kamera', an: () => auflageGewaehlt('cam'), tun: () => toggleOverlay('cam') },
+  { id: 'ifg', name: 'DB-Netz', ik: 'kreuz', an: () => auflageGewaehlt('ifg'), tun: () => toggleOverlay('ifg') },
+  // Kartenstil (so gewünscht): klappt links daneben runde Vorschauen der vier Grundkarten auf
+  { id: 'stil', name: 'Kartenstil', ik: 'ebenen', tun: () => kartenstilAuf() }
+];
+const SCHNELL_MAX = 5;
+
+/* ---- Kartenstil-Wahl ----
+ * Vier Kreise mit einem Ausschnitt der Grundkarte an der Kartenmitte, darunter der Name. Karte, Luftbild und
+ * Relief sind echte Kacheln (Luftbild und Relief über dopKachel, je Land); Dunkel zeichnet MapLibre — dafür
+ * die OSM-Kachel abgedunkelt, als Andeutung. Wo es nichts gibt (Relief außerhalb), bleibt der Kreis grau. */
+const KARTENSTILE = [['osm', 'Karte'], ['dark', 'Dunkel'], ['dop', 'Luftbild'], ['relief', 'Relief']];
+let kartenstilUrls = [];
+function kartenstilAuf(auf = null) {
+  let w = $('#kartenstilWahl');
+  const k = $('#schnell-stil');
+  if (!w) {
+    w = document.createElement('div');
+    w.id = 'kartenstilWahl'; w.className = 'kartenstil-wahl'; w.hidden = true;
+    w.setAttribute('role', 'menu'); w.setAttribute('aria-label', 'Kartenstil');
+    document.body.appendChild(w);
+    w.addEventListener('click', ev => {
+      const b = ev.target.closest('[data-stil-wahl]');
+      if (!b) return;
+      setBase(b.dataset.stilWahl);
+      kartenstilAuf(false);
+    });
+    document.addEventListener('pointerdown', ev => {
+      if (!w.hidden && !ev.target.closest('#kartenstilWahl, #schnell-stil')) kartenstilAuf(false);
+    }, true);
+    document.addEventListener('keydown', ev => { if (ev.key === 'Escape' && !w.hidden) kartenstilAuf(false); });
+  }
+  if (auf == null) auf = w.hidden;
+  w.hidden = !auf;
+  if (k) k.setAttribute('aria-expanded', String(auf));
+  for (const u of kartenstilUrls) URL.revokeObjectURL(u);
+  kartenstilUrls = [];
+  if (!auf) return;
+  // Unterkante an die des Knopfs, links daneben
+  if (k) {
+    const r = k.getBoundingClientRect();
+    w.style.bottom = `${Math.round(window.innerHeight - r.bottom)}px`;
+    w.style.right = `${Math.round(window.innerWidth - r.left + 8)}px`;
+  }
+  const c = map.getCenter(), z = Math.max(5, Math.min(17, Math.round(map.getZoom()) - 1));
+  const n = 2 ** z, x = Math.floor((c.lng + 180) / 360 * n);
+  const y = Math.floor((1 - Math.asinh(Math.tan(c.lat * Math.PI / 180)) / Math.PI) / 2 * n);
+  const osm = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  /* Nur, was es an der Kartenmitte gibt (03.12.2026: in Sachsen stand Relief als grauer Kreis da) — nach den
+   * Landesgrenzen (laender-grenzen.json; die groben Rahmen reichten für Tschechien bis über Dresden). Sind die
+   * Grenzen noch nicht geladen, erst alles, dann wird nachgeräumt. Die gewählte Karte bleibt immer stehen. */
+  const RELIEF_LAENDER = ['by', 'bw', 'cz', 'at'], DE = ['sh', 'hh', 'ni', 'hb', 'nw', 'he', 'rp', 'bw', 'by', 'sl', 'be', 'bb', 'mv', 'sn', 'st', 'th'];
+  const aufraeumen = g => {
+    const [e, n] = utm32Hin(c.lat, c.lng), land = Object.keys(g).find(l => landEnthaelt(g[l], e, n));
+    const da = id => id === (prefs.base || 'osm') || (id === 'relief' ? RELIEF_LAENDER.includes(land)
+      : id === 'dop' ? (DE.includes(land) || land === 'cz') : true);
+    w.querySelectorAll('[data-stil-wahl]').forEach(b => { b.hidden = !da(b.dataset.stilWahl); });
+  };
+  w.innerHTML = KARTENSTILE.map(([id, name]) => `<button type="button" role="menuitemradio" data-stil-wahl="${id}"
+      aria-checked="${(prefs.base || 'osm') === id}" class="${(prefs.base || 'osm') === id ? 'is-on' : ''}">
+      <span class="stil-kreis stil-${id}">${id === 'osm' || id === 'dark' ? `<img src="${osm}" alt="" referrerpolicy="no-referrer">` : ''}</span>
+      <span class="stil-name">${name}</span></button>`).join('');
+  laenderGrenzenHolen().then(g => { if (!w.hidden) aufraeumen(g); }).catch(() => { /* dann bleiben alle stehen */ });
+  for (const art of ['dop', 'relief']) {
+    dopKachel(art, z, x, y).then(blob => {
+      if (w.hidden || !blob) return;
+      const u = URL.createObjectURL(blob);
+      kartenstilUrls.push(u);
+      const kreis = w.querySelector(`.stil-${art}`);
+      if (kreis) kreis.innerHTML = `<img src="${u}" alt="">`;
+    }).catch(() => { /* außerhalb: grauer Kreis */ });
+  }
+}
+/** Gewählte Knöpfe von unten nach oben, in der Reihenfolge aus den Einstellungen */
+function schnellWahl() {
+  // 'dop' hieß der Knopf kurz vor dem Kartenstil (03.12.2026, nur lokal) — wird zu 'stil'
+  const w = (Array.isArray(prefs.schnell) ? prefs.schnell : ['loc', 'mess', 'laser']).map(id => id === 'dop' ? 'stil' : id);
+  return w.filter((id, i) => SCHNELL.some(s => s.id === id) && w.indexOf(id) === i);
+}
+function schnellBauen() {
+  const vor = $('#mapLocBtn');
+  for (const s of SCHNELL) {
+    if (s.el || document.getElementById(`schnell-${s.id}`)) continue;
+    const k = document.createElement('button');
+    k.type = 'button'; k.id = `schnell-${s.id}`; k.className = 'mapkreis schnell-aus';
+    k.setAttribute('aria-label', s.name); k.title = s.name; k.setAttribute('aria-pressed', 'false');
+    k.innerHTML = `<span data-ik="${s.ik}" aria-hidden="true"></span>`;
+    k.addEventListener('click', () => { if (!$('#sheet').hidden) closeSheet(); s.tun(); syncButtons(); saveStore(); });
+    vor.after(k);
+  }
+  // syncButtons lief beim Start schon vorher — ohne das standen alle neuen Knöpfe sichtbar auf Platz 0 (03.12.2026)
+  schnellSetzen();
+}
+/** Knöpfe ein- und ausblenden und von unten nach oben stapeln (--platz, style.css) */
+function schnellSetzen() {
+  const wahl = schnellWahl();
+  for (const s of SCHNELL) {
+    const k = s.el ? $(s.el) : document.getElementById(`schnell-${s.id}`);
+    if (!k) continue;
+    const platz = wahl.indexOf(s.id);
+    k.classList.toggle('schnell-aus', platz < 0);
+    if (platz >= 0) k.style.setProperty('--platz', platz);
+    if (s.an) { const an = s.an(); k.classList.toggle('is-on', an); k.setAttribute('aria-pressed', String(an)); }
+  }
+  // Abstecken (nur mit Punkten) über dem obersten
+  $('#mapZielBtn').style.setProperty('--platz', wahl.length);
+  schnellMenuePruefen();
+  schnellListeZeigen();
+}
+/* Die Liste in den Einstellungen: oben „Im Schnellzugriff“ in der Reihenfolge wie rechts auf der Karte (oben = oben),
+ * darunter „Weitere“. Tipp auf eine Zeile nimmt heraus bzw. dazu, Ziehen an einer Zeile oben sortiert um. */
+let schnellZieht = null;
+function schnellListeZeigen() {
+  const box = $('#schnellListe');
+  if (!box || schnellZieht) return;
+  const wahl = schnellWahl(), rest = SCHNELL.filter(s => !wahl.includes(s.id));
+  const ik = s => s.ik || { loc: 'standort', mess: 'lineal', laser: 'punkte' }[s.id];
+  const zeile = (s, drin) => drin
+    ? `<div class="schnell-zeile drin" data-schnell="${s.id}">
+      <span class="schnell-ik" data-ik="${ik(s)}" aria-hidden="true"></span><span class="schnell-name">${esc(s.name)}</span>
+      <button type="button" class="schnell-zeichen" aria-label="${esc(s.name)} herausnehmen">−</button>
+      <button type="button" class="schnell-griff-knopf" tabindex="-1" aria-hidden="true" title="Ziehen zum Sortieren"><span class="schnell-griff"></span></button></div>`
+    : `<button type="button" class="schnell-zeile" data-schnell="${s.id}" aria-label="${esc(s.name)} dazunehmen">
+      <span class="schnell-ik" data-ik="${ik(s)}" aria-hidden="true"></span><span class="schnell-name">${esc(s.name)}</span>
+      <span class="schnell-zeichen" aria-hidden="true">+</span></button>`;
+  box.innerHTML = `<p class="pal-label">Im Schnellzugriff</p>
+    <div class="schnell-gruppe" data-gruppe="drin">${wahl.length ? [...wahl].reverse().map(id => zeile(SCHNELL.find(s => s.id === id), true)).join('')
+      : '<p class="fine schnell-leer">Keine Knöpfe — rechts steht dann nichts.</p>'}</div>
+    ${rest.length ? `<p class="pal-label">Weitere</p><div class="schnell-gruppe">${rest.map(s => zeile(s, false)).join('')}</div>` : ''}`;
+}
+function schnellListeBinden() {
+  const box = $('#schnellListe');
+  if (!box) return;
+  let start = null;
+  box.addEventListener('pointerdown', ev => {
+    /* Der Griff ist ein Knopf ohne Wirkung: Android rückt einen Fingertipp auf das nächste antippbare Element —
+     * als bloße Striche landete der Tipp auf dem − daneben und warf den Knopf hinaus (03.12.2026, Mi 9T Pro) */
+    const z = ev.target.closest('.schnell-zeile.drin');
+    if (!z || ev.button > 0 || ev.target.closest('.schnell-zeichen')) return;
+    start = { z, y: ev.clientY, id: ev.pointerId, zog: false };
+    /* Den Finger an die Liste binden, nicht an die Zeile: die wird beim Sortieren umgehängt, und mit ihr ging
+     * die Bindung verloren — am Handy brach das Ziehen ab (03.12.2026) */
+    try { box.setPointerCapture(ev.pointerId); } catch { /* ohne geht es mit der Maus trotzdem */ }
+  });
+  box.addEventListener('pointermove', ev => {
+    if (!start || ev.pointerId !== start.id) return;
+    if (!start.zog) {
+      if (Math.abs(ev.clientY - start.y) < 6) return;
+      start.zog = true; schnellZieht = true;
+      start.z.classList.add('zieht');
+    }
+    ev.preventDefault();
+    // Zeile an die Stelle, über deren Mitte der Finger steht
+    const gruppe = start.z.parentElement, andere = [...gruppe.querySelectorAll('.schnell-zeile')].filter(x => x !== start.z);
+    const nach = andere.find(x => { const r = x.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
+    if (nach) { if (start.z.nextElementSibling !== nach) gruppe.insertBefore(start.z, nach); }
+    else if (gruppe.lastElementChild !== start.z) gruppe.appendChild(start.z);
+  });
+  const ende = ev => {
+    if (!start || ev.pointerId !== start.id) return;
+    if (start.zog) {
+      start.z.classList.remove('zieht');
+      // Liste oben = oben auf der Karte; gespeichert wird von unten nach oben
+      prefs.schnell = [...box.querySelectorAll('[data-gruppe="drin"] .schnell-zeile')].map(x => x.dataset.schnell).reverse();
+      schnellZieht = null;
+      saveStore(); schnellSetzen();
+      // Der Klick nach dem Ziehen schaltet nicht
+      const weg = e => { e.stopPropagation(); e.preventDefault(); };
+      box.addEventListener('click', weg, { capture: true, once: true });
+      setTimeout(() => box.removeEventListener('click', weg, { capture: true }), 50);
+    }
+    start = null;
+  };
+  box.addEventListener('pointerup', ende);
+  box.addEventListener('pointercancel', ev => {
+    if (start && start.zog) { start.z.classList.remove('zieht'); schnellZieht = null; schnellListeZeigen(); }
+    start = null;
+  });
+  /* Oben nimmt nur das − heraus — ein Tipp auf Zeile oder Griff schaltete vorher mit um, und wer sortieren
+   * wollte, warf Knöpfe hinaus (03.12.2026). Unten („Weitere“) nimmt ein Tipp irgendwo dazu. */
+  box.addEventListener('click', ev => {
+    const z = ev.target.closest('.schnell-zeile');
+    if (!z) return;
+    if (z.classList.contains('drin') && !ev.target.closest('.schnell-zeichen')) return;
+    schnellUmschalten(z.dataset.schnell);
+  });
+}
+
+/** Bei offenem Menü: Knöpfe der Säule, die unter dessen Unterkante lägen, treten zurück (.unter-menue) */
+function schnellMenuePruefen() {
+  const sheet = $('#sheet');
+  const r = sheet.hidden ? null : sheet.getBoundingClientRect();
+  document.querySelectorAll('.maploc, .mapmess, .maplaser, .mapziel, .mapkreis').forEach(k => {
+    const q = k.getBoundingClientRect();
+    k.classList.toggle('unter-menue', !!r && q.height > 0 && q.top < r.bottom + 6 && q.left < r.right);
+  });
+}
+if (window.ResizeObserver) {
+  const sheetEl = document.getElementById('sheet');
+  if (sheetEl) new ResizeObserver(() => schnellMenuePruefen()).observe(sheetEl);
+}
+
+function schnellUmschalten(id) {
+  const wahl = schnellWahl();
+  if (wahl.includes(id)) prefs.schnell = wahl.filter(x => x !== id);
+  else if (wahl.length >= SCHNELL_MAX) { toast(`Höchstens ${SCHNELL_MAX} Knöpfe — erst einen herausnehmen.`); return; }
+  else prefs.schnell = [...wahl, id];
+  if (id === 'mess' && messMenueAuf) messMenueAuf(false);
+  saveStore();
+  schnellSetzen();
+}
+
 function syncButtons() {
+  schnellSetzen();
   document.querySelectorAll('[data-base]').forEach(b =>
     b.classList.toggle('is-on', b.dataset.base === (prefs.base || 'osm')));
   document.querySelectorAll('[data-theme]').forEach(b =>
@@ -16983,6 +17207,8 @@ async function camBlase(eintrag) {
 }
 
 function bind() {
+  schnellBauen();
+  schnellListeBinden();
   // Wetter: beim Aufklappen holen, wenn die letzten Werte älter als 5 Minuten sind
   const wetter = document.querySelector('details[data-sec="wetter"]');
   if (wetter) wetter.addEventListener('toggle', () => { if (wetter.open && Date.now() - wetterZuletzt > 300000) wetterHolen(); });
