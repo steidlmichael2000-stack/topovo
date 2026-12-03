@@ -180,7 +180,7 @@ const TOUR_SCHRITTE = [
         'zeigt die Punktwolke der Befliegung: Boden, Bewuchs, Gebäude, Leitungen. Auf der Karte erscheint ' +
         'das Raster der Kacheln zu 1 × 1 km; ein Tipp setzt den Ausschnitt, der Rahmen lässt sich ziehen. ' +
         'Im 3D-Bild drehen, mit einem Preset wie „Realismus“ oder „Modell“ ansehen, messen — Distanz, ' +
-        'Fläche, Höhe — und Starkregen über das Gelände laufen lassen. In Bayern, NRW und Brandenburg (in Baden-Württemberg aus Gelände- und Oberflächenmodell erzeugt); eine Kachel hat ' +
+        'Fläche, Höhe — und Starkregen über das Gelände laufen lassen. In Bayern, NRW und Brandenburg (in Baden-Württemberg und Sachsen aus Gelände- und Oberflächenmodell erzeugt); eine Kachel hat ' +
         'meist 40 bis 250 MB.';
     },
     ziel: () => SEITENLEISTE.matches ? tourSichtbar('#laserSchieneBtn') : tourSichtbar('#mapLaserBtn')
@@ -230,6 +230,21 @@ const TOUR_SCHRITTE = [
       tourAbschnitt('karte');
       const seg = document.querySelector('#themaZeile + .seg');
       if (seg) seg.scrollIntoView({ block: 'center' });
+    },
+    nachher: () => closeSheet()
+  },
+  {
+    titel: 'Schnellzugriff',
+    get text() {
+      return (SEITENLEISTE.matches ? 'Am Handy: ' : '') + 'Welche runden Knöpfe rechts unten stehen, legst du hier fest — ' +
+        'Standort, Messen, Laserpunkte, Regenradar, Webcams, DB-Netz oder Kartenstil. Ziehen sortiert um, ' +
+        '− nimmt heraus.';
+    },
+    ziel: () => tourSichtbar('#sheet [data-sec="schnell"]'),
+    vorher: () => {
+      tourAbschnitt('schnell');
+      const s = document.querySelector('#sheet [data-sec="schnell"]');
+      if (s) s.scrollIntoView({ block: 'end' });
     },
     nachher: () => closeSheet()
   },
