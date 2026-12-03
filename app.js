@@ -13456,6 +13456,23 @@ let routeLauf = 0;
 let routeLetzte = 0;           // Zeit der letzten Anfrage
 let routeLetzterTipp = 0;
 let routeLayer = null;
+/* Tauschen und Stopps (03.12.2026, wie in Google Maps): getauscht führt die Route vom Punkt an der
+ * Strecke zu dem Ort im Feld — routeStart bleibt der Ort im Feld, nur die Reihenfolge dreht sich.
+ * Stopps stehen in Fahrtreihenfolge zwischen beiden, leere zählen nicht. */
+let routeRueck = false;
+let routeStopps = [];          // [{ lage: [lat, lon] | null, text (im Feld), name (zur Lage) }]
+let routeStoppWahl = -1;       // dieser Stopp kommt mit dem nächsten Tipp auf die Karte
+let routeStoppTreffer = [];
+const ROUTE_STOPPS_MAX = 5;
+const routeWort = () => routeRueck ? 'Ziel' : 'Start';
+const IKON_ZIEL_MARKE = '<svg class="rk-ziel" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.5C7.8 16.6 5.5 13.3 5.5 10a6.5 6.5 0 1 1 13 0c0 3.3-2.3 6.6-6.5 11.5z"/><circle cx="12" cy="10" r="2.3"/></svg>';
+
+/** Fahrtreihenfolge für Valhalla: Ort im Feld, Stopps, Strecke — getauscht umgekehrt. */
+function routePunkte() {
+  const gleis = routeZufahrt || routeZiel;
+  const stopps = routeStopps.filter(s => s.lage).map(s => s.lage);
+  return routeRueck ? [gleis, ...stopps, routeStart] : [routeStart, ...stopps, gleis];
+}
 
 /* Ein Knopf in den Sprechblasen — gebunden einmal am Dokument (routeBinden) */
 const routeKnopf = (lat, lon, name = '', text = 'Route mit dem Auto') =>
@@ -13487,6 +13504,10 @@ function routeOeffnen(lat, lon, name = '') {
   routeStartName = '';
   routeSuchText = '';
   routeTreffer = [];
+  routeRueck = false;
+  routeStopps = [];
+  routeStoppWahl = -1;
+  routeStoppTreffer = [];
   routeLauf++;
   if (!routeLayer) routeLayer = L.layerGroup([], { attribution: ROUTE_QUELLE });
   routeLayer.addTo(map);
@@ -13532,6 +13553,14 @@ function routeTipp(latlng) {
   const jetzt = Date.now();
   if (jetzt - routeLetzterTipp < 350) return;      // doppelt gemeldeter Tipp (siehe messTipp)
   routeLetzterTipp = jetzt;
+  const s = routeStopps[routeStoppWahl];
+  if (s) {
+    s.lage = [latlng.lat, latlng.lng];
+    s.text = s.name = ROUTE_KARTE;
+    routeStoppWahl = -1;
+    routeStoppGesetzt();
+    return;
+  }
   routeStart = [latlng.lat, latlng.lng];
   routeVomOrt = false;
   routeWartetAufOrt = false;
@@ -13583,6 +13612,7 @@ function routeKarteGesetzt() {
 /** „Auf der Karte wählen“: Tastatur weg, der nächste Tipp auf die Karte setzt den Start. */
 function routeKarteWaehlen() {
   routeKarteWahl = true;
+  routeStoppWahl = -1;
   routeTreffer = [];
   const feld = $('#routeStartFeld');
   if (feld) feld.blur();
@@ -13614,8 +13644,8 @@ function routeTrefferZeigen(meldung = '') {
   const feld = $('#routeStartFeld');
   if (routeMitOrt() && feld && document.activeElement === feld) {
     box.innerHTML = (routeVomOrt ? '' : suggestZeile('ort', IKON_STANDORT, ROUTE_MEIN_ORT,
-      routeWartetAufOrt ? 'wird bestimmt …' : 'Start am eigenen Standort')) +
-      suggestZeile('karte', IKON_KARTE_WAHL, 'Auf der Karte wählen', 'Tipp auf die Karte setzt den Start');
+      routeWartetAufOrt ? 'wird bestimmt …' : `${routeWort()} am eigenen Standort`)) +
+      suggestZeile('karte', IKON_KARTE_WAHL, 'Auf der Karte wählen', `Tipp auf die Karte setzt ${routeRueck ? 'das Ziel' : 'den Start'}`);
     box.hidden = false;
     box.querySelectorAll('[data-i]').forEach(btn => btn.addEventListener('mousedown', ev => {
       ev.preventDefault();
@@ -13644,17 +13674,110 @@ function routeTrefferNehmen(t) {
   routeStart = [t.lat, t.lon];
   routeVomOrt = false;
   routeWartetAufOrt = false;
-  // Name und Ort reichen ins Feld: „Luitpoldstraße 19, Bamberg" — der Ort steht hinter der PLZ
-  const teile = t.sub.split(' · ');
-  const plz = teile.findIndex(x => /^\d{5}$/.test(x));
-  const ort = plz >= 0 ? teile[plz + 1] : '';
-  routeStartName = ort && !t.name.includes(ort) ? `${t.name}, ${ort}` : t.name;
+  routeStartName = routeTrefferName(t);
   routeSuchText = routeStartName;
   routeTreffer = [];
   const feld = $('#routeStartFeld');
   if (feld) feld.blur();
   routeZeichnen();
   routeRechnen(true);
+}
+
+/** Name und Ort reichen ins Feld: „Luitpoldstraße 19, Bamberg" — der Ort steht hinter der PLZ */
+function routeTrefferName(t) {
+  const teile = t.sub.split(' · ');
+  const plz = teile.findIndex(x => /^\d{5}$/.test(x));
+  const ort = plz >= 0 ? teile[plz + 1] : '';
+  return ort && !t.name.includes(ort) ? `${t.name}, ${ort}` : t.name;
+}
+
+/* ---- Stopps: eigene Felder mit derselben Ortssuche, Treffer in #routeVorschlag ---- */
+function routeStoppGesetzt(passen = false) {
+  routeStoppTreffer = [];
+  const f = document.activeElement;
+  if (f && f.classList && f.classList.contains('route-stopp-feld')) f.blur();
+  routeZeichnen();
+  if (routeStart) routeRechnen(passen);
+  else routeLeiste();
+}
+
+function routeStoppDazu() {
+  if (routeStopps.length >= ROUTE_STOPPS_MAX) return;
+  const f = document.activeElement;
+  if (f && f.blur && $('#routeKopf').contains(f)) f.blur();
+  routeStopps.push({ lage: null, text: '' });
+  routeStoppWahl = routeStopps.length - 1;
+  routeKarteWahl = false;
+  routeLeiste();
+  const feld = $(`#routeKopf [data-stopp="${routeStoppWahl}"]`);
+  if (feld) feld.focus();
+}
+
+function routeStoppWeg(i) {
+  const s = routeStopps[i];
+  routeStopps.splice(i, 1);
+  routeStoppWahl = -1;
+  routeStoppTreffer = [];
+  routeZeichnen();
+  if (s && s.lage && routeStart) routeRechnen();
+  else routeLeiste();
+}
+
+function routeStoppSuchen(i, text) {
+  const s = routeStopps[i];
+  if (!s) return;
+  s.text = text;
+  clearTimeout(routeSuchTimer);
+  const lauf = ++routeSuchLauf;
+  if (text.trim().length < 3) { routeStoppTreffer = []; routeStoppVorschlag(i); return; }
+  routeSuchTimer = setTimeout(async () => {
+    let liste = [];
+    try { liste = await searchOrt(text.trim()); } catch { liste = null; }
+    if (lauf !== routeSuchLauf || !routeAn) return;
+    routeStoppTreffer = liste || [];
+    routeStoppVorschlag(i, !liste ? 'Ortssuche nicht erreichbar.' : liste.length ? '' : 'Nichts gefunden.');
+  }, 300);
+}
+
+function routeStoppVorschlag(i, meldung = '') {
+  const box = $('#routeVorschlag');
+  const s = routeStopps[i];
+  if (!box || !s) return;
+  const feld = $(`#routeKopf [data-stopp="${i}"]`);
+  const leer = !s.text.trim() || s.text === ROUTE_KARTE;
+  if (leer && feld && document.activeElement === feld) {
+    box.innerHTML = suggestZeile('karte', IKON_KARTE_WAHL, 'Auf der Karte wählen', 'Tipp auf die Karte setzt den Stopp');
+    box.hidden = false;
+  } else if (!routeStoppTreffer.length) {
+    box.innerHTML = meldung ? `<p class="suggest-info">${esc(meldung)}</p>` : '';
+    box.hidden = !meldung;
+  } else {
+    box.innerHTML = routeStoppTreffer.map((t, j) => suggestZeile(j, ikonOrt(t), t.name, t.sub)).join('');
+    box.hidden = false;
+  }
+  box.querySelectorAll('[data-i]').forEach(btn => btn.addEventListener('mousedown', ev => {
+    ev.preventDefault();
+    if (btn.dataset.i === 'karte') {
+      routeStoppWahl = i;
+      routeStoppTreffer = [];
+      if (feld) feld.blur();
+      routeLeiste();
+      return;
+    }
+    routeStoppNehmen(i, routeStoppTreffer[Number(btn.dataset.i)]);
+  }));
+  updateBH();
+}
+
+function routeStoppNehmen(i, t) {
+  const s = routeStopps[i];
+  if (!s || !t) return;
+  routeSuchLauf++;
+  clearTimeout(routeSuchTimer);
+  s.lage = [t.lat, t.lon];
+  s.text = s.name = routeTrefferName(t);
+  routeStoppWahl = -1;
+  routeStoppGesetzt(true);
 }
 
 /** Polyline-Kodierung mit 6 Nachkommastellen (Valhalla), nicht 5 wie bei Google. */
@@ -13676,7 +13799,7 @@ function polylineLesen(text, stellen = 6) {
 
 function routeFehlerText(d, status) {
   const code = d && d.error_code;
-  if (code === 171 || code === 170) return 'Keine befahrbare Straße in der Nähe von Start oder Endpunkt.';
+  if (code === 171 || code === 170) return 'Keine befahrbare Straße in der Nähe von Start, Stopp oder Endpunkt.';
   if (code === 442) return 'Zwischen Start und Ziel gibt es keinen Weg mit dem Auto.';
   if (code === 154 || code === 150) return 'Start und Ziel liegen zu weit auseinander.';
   if (status === 429) return 'Zu viele Anfragen beim Routendienst — gleich noch einmal versuchen.';
@@ -13694,9 +13817,10 @@ async function routeRechnen(passen = false) {
   if (lauf !== routeLauf) return;               // inzwischen neu gezogen oder geschlossen
   routeLetzte = Date.now();
 
-  const ziel = routeZufahrt || routeZiel;
+  const rueck = routeRueck;
+  const gestopps = routeStopps.filter(st => st.lage);
   const anfrage = {
-    locations: [{ lat: routeStart[0], lon: routeStart[1] }, { lat: ziel[0], lon: ziel[1] }],
+    locations: routePunkte().map(([lat, lon]) => ({ lat, lon })),
     costing: 'auto', directions_type: 'none', units: 'kilometers'
   };
   try {
@@ -13707,11 +13831,23 @@ async function routeRechnen(passen = false) {
     if (!res.ok || !d || !d.trip) throw new Error(routeFehlerText(d, res.status));
     const s = d.trip.summary;
     const linie = d.trip.legs.flatMap(l => polylineLesen(l.shape, 6));
+    /* Ankunft an jedem Stopp, aufsummiert ab Start (03.12.2026, so gewünscht: „Minuten bis Stopp 1“).
+     * Je Stopp mit Lage endet ein Abschnitt (legs), in Fahrtreihenfolge — gemerkt am Stopp selbst,
+     * damit es nach dem Ziehen der Zeilen bis zur neuen Rechnung beim richtigen bleibt. */
+    const ankunft = new Map();
+    let bis = 0;
+    gestopps.forEach((st, i) => {
+      const leg = d.trip.legs[i];
+      if (!leg) return;
+      bis += leg.summary.time;
+      ankunft.set(st, bis);
+    });
     if (linie.length < 2) throw new Error('Der Routendienst lieferte keine Linie.');
     routeErg = {
       linie, dauer: s.time, laenge: s.length,
       autobahn: s.has_highway, maut: s.has_toll, faehre: s.has_ferry,
-      anfang: linie[0], ende: linie[linie.length - 1]
+      anfang: linie[0], ende: linie[linie.length - 1], rueck, ankunft,
+      gleisEnde: rueck ? linie[0] : linie[linie.length - 1]
     };
   } catch (e) {
     if (lauf !== routeLauf) return;
@@ -13724,7 +13860,8 @@ async function routeRechnen(passen = false) {
   routeZeichnen();
   routeLeiste();
   if (passen && routeErg) {
-    kartePassen(L.latLngBounds([...routeErg.linie, routeZiel, routeStart]), { padding: [40, 40] });
+    const stopps = routeStopps.filter(s => s.lage).map(s => s.lage);
+    kartePassen(L.latLngBounds([...routeErg.linie, routeZiel, routeStart, ...stopps]), { padding: [40, 40] });
   }
 }
 
@@ -13752,8 +13889,8 @@ function routeZeichnen() {
     const fuss = (a, b) => L.polyline([a, b], {
       color: farbe, weight: 3, opacity: 1, dashArray: '1 7', lineCap: 'round', interactive: false
     }).addTo(routeLayer);
-    fussZiel = fuss(e.ende, routeZiel);
-    if (routeStart) fuss(routeStart, e.anfang);
+    fussZiel = fuss(e.gleisEnde, routeZiel);
+    if (routeStart) fuss(routeStart, e.rueck ? e.ende : e.anfang);
   }
   L.circleMarker(routeZiel, {
     radius: 5, color: '#fff', weight: 2, fillColor: farbe, fillOpacity: 1, interactive: false
@@ -13771,14 +13908,37 @@ function routeZeichnen() {
     m.on('dragend', () => { const ll = m.getLatLng(); fertig([ll.lat, ll.lng]); });
   };
   if (e) {
-    griff(e.ende, 'zufahrt', '', wo => { routeZufahrt = wo; routeRechnen(); },
+    griff(e.gleisEnde, 'zufahrt', '', wo => { routeZufahrt = wo; routeRechnen(); },
       ll => fussZiel && fussZiel.setLatLngs([ll, routeZiel]));
   }
+  routeStopps.forEach((s, i) => {
+    if (!s.lage) return;
+    griff(s.lage, 'stopp', routeStopps.length > 1 ? `Stopp ${i + 1}` : 'Stopp', wo => {
+      s.lage = wo; s.text = s.name = ROUTE_KARTE; routeStoppGesetzt();
+    });
+  });
   if (routeStart) {
-    griff(routeStart, 'start', 'Start', wo => {
+    griff(routeStart, 'start', routeWort(), wo => {
       routeStart = wo; routeVomOrt = false; routeStartLeeren(); routeKarteGesetzt(); routeRechnen();
     });
   }
+}
+
+/* Dieselbe Route zum Navigieren in Google Maps (03.12.2026, so gewünscht: dort mit Verkehr). Endpunkt
+ * an der Strecke ist die Zufahrt, wie Valhalla sie fand — mit dem Gleispunkt suchte sich Google selbst
+ * eine Straße. Ist der eigene Standort der Start, bleibt origin weg: Google nimmt dann den laufenden. */
+function routeGoogleUrl() {
+  const e = routeErg;
+  if (!e || !routeStart) return '';
+  const ll = p => `${p[0].toFixed(6)},${p[1].toFixed(6)}`;
+  const gleis = ll(e.gleisEnde);
+  const ort = ll(routeStart);
+  const stopps = routeStopps.filter(s => s.lage).map(s => ll(s.lage));
+  const q = new URLSearchParams({ api: '1', travelmode: 'driving' });
+  if (e.rueck) { q.set('origin', gleis); q.set('destination', ort); }
+  else { if (!routeVomOrt) q.set('origin', ort); q.set('destination', gleis); }
+  if (stopps.length) q.set('waypoints', stopps.join('|'));
+  return 'https://www.google.com/maps/dir/?' + q.toString().replace(/%2C/g, ',').replace(/%7C/g, '|');
 }
 
 /* Aufgebaut wie die Route in Google Maps: oben Start und Ziel (#routeKopf,
@@ -13795,14 +13955,17 @@ function routeLeiste() {
   let zahl = '';
   if (e) {
     zahl = `${esc(routeDauer(e.dauer))} <small>(${esc(routeKm(e.laenge))})</small>`;
-    const rest = ellipsoidAbstand(e.ende, routeZiel);
+    const rest = ellipsoidAbstand(e.gleisEnde, routeZiel);
+    // Valhalla kennt keine Verkehrslage (so gewünscht 03.12.2026: rechts neben den Kilometern sagen)
+    zahl += ' <span class="route-verkehr">ohne Verkehr, real oft länger</span>';
     notizen.push([routeLaedt && 'wird neu gerechnet …',
       e.autobahn && 'Autobahn', e.maut && 'Maut', e.faehre && 'Fähre',
-      rest >= 10 && `zu Fuß noch ${messText(rest)}`].filter(Boolean).join(' · '));
+      rest >= 10 && (e.rueck ? `zu Fuß zur Straße ${messText(rest)}` : `zu Fuß noch ${messText(rest)}`)].filter(Boolean).join(' · '));
   }
   if (routeFehler) notizen.push({ warn: routeFehler });
-  else if (routeKarteWahl) notizen.push('Auf die Karte tippen, um den Start zu setzen.');
-  else if (!routeStart) notizen.push(routeWartetAufOrt ? 'Standort wird bestimmt …' : 'Start oben eingeben oder auf die Karte tippen.');
+  else if (routeStopps[routeStoppWahl]) notizen.push(`Auf die Karte tippen, um ${routeStopps.length > 1 ? `Stopp ${routeStoppWahl + 1}` : 'den Stopp'} zu setzen.`);
+  else if (routeKarteWahl) notizen.push(`Auf die Karte tippen, um ${routeRueck ? 'das Ziel' : 'den Start'} zu setzen.`);
+  else if (!routeStart) notizen.push(routeWartetAufOrt ? 'Standort wird bestimmt …' : `${routeWort()} oben eingeben oder auf die Karte tippen.`);
   else if (!e) notizen.push('Route wird gerechnet …');
 
   b.innerHTML = `
@@ -13816,48 +13979,181 @@ function routeLeiste() {
     ${zahl ? `<p class="route-zeit mess-zahl">${zahl}</p>` : ''}
     ${notizen.map(t => typeof t === 'string'
       ? `<p class="bb-note plain">${esc(t)}</p>` : `<p class="bb-note">${esc(t.warn)}</p>`).join('')}
+    ${e && !routeLaedt ? `<div class="bb-actions">
+      <a class="maps" data-ik="navi" href="${esc(routeGoogleUrl())}" target="_blank" rel="noopener">In Google Maps navigieren</a>
+    </div>` : ''}
     <p class="prof-quelle">${ROUTE_QUELLE}</p>`;
   b.querySelector('#bbClose').addEventListener('click', () => routeEnde());
   updateBH();
 }
 
-/* Start und Ziel. Während im Startfeld getippt wird, nicht neu aufbauen —
+/* Start, Stopps und Ziel. Während in einem Feld getippt wird, nicht neu aufbauen —
  * sonst springt die Tastatur weg —, nur das Fadenkreuz nachführen. */
+const IKON_PLUS = '<svg class="rk-plus-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+const IKON_X_KLEIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7 7 17"/></svg>';
+
+/* Reihenfolge per Ziehen (03.12.2026, so gewünscht: tippen und ziehen, überall auf der Zeile — auch
+ * im Feld und mit der Maus). Gezogen wird erst ab 8 px senkrecht; waagerecht bleibt es Markieren im
+ * Feld, ein Tipp ohne Weg öffnet das Feld. Ersetzt den Knopf zum Tauschen (auf Wunsch weg): Wer Start
+ * oder Strecke ans andere Ende zieht, tauscht. Nach dem Ablegen bleiben die beiden die Enden: Wer eins
+ * davon in die Mitte zieht, schiebt die Stopps dahinter mit. */
+let routeZieht = false;
+
+function routeZiehenBinden(liste) {
+  liste.querySelectorAll('.rk-zeile').forEach(z0 => z0.addEventListener('pointerdown', ev => {
+    if (ev.button > 0 || routeZieht) return;
+    if (ev.target.closest('button')) return;
+    // Ein offenes Feld baut beim blur den Kopf neu — vorher schließen und die neue Zeile nehmen
+    const f = document.activeElement;
+    let z = z0;
+    if (f && f.tagName === 'INPUT' && liste.contains(f) && !z0.contains(f)) {
+      f.blur();
+      liste = $('#routeKopf .rk-liste');
+      z = liste && liste.querySelector(`[data-schl="${z0.dataset.schl}"]`);
+      if (!z) return;
+    }
+    const zeilen = [...liste.querySelectorAll('.rk-zeile')];
+    if (zeilen.length < 2) return;
+    const von = zeilen.indexOf(z);
+    const mitten = zeilen.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; });
+    const schritt = mitten[1] - mitten[0];
+    const y0 = ev.clientY;
+    let zieht = false, nach = von;
+    const bewegen = e => {
+      if (e.pointerId !== ev.pointerId) return;
+      const dy = e.clientY - y0;
+      if (!zieht) {
+        if (Math.abs(dy) < 8 || Math.abs(dy) < Math.abs(e.clientX - ev.clientX)) return;
+        zieht = routeZieht = true;
+        // Fokus und Markierung aus dem Feld nehmen; das blur baut nicht neu, solange routeZieht steht
+        const f = document.activeElement;
+        if (f && f.tagName === 'INPUT' && liste.contains(f)) f.blur();
+        const sel = window.getSelection && window.getSelection();
+        if (sel) sel.removeAllRanges();
+        try { z.setPointerCapture(ev.pointerId); } catch { /* schon losgelassen */ }
+        liste.classList.add('rk-sortiert');
+        z.classList.add('rk-zieht');
+      }
+      e.preventDefault();
+      // Etwas über die äußeren Mitten hinaus, sonst erreicht die Zeile nie den ersten oder letzten Platz
+      const rand = schritt * 0.4;
+      const grenze = Math.max(mitten[0] - rand, Math.min(mitten[mitten.length - 1] + rand, mitten[von] + dy)) - mitten[von];
+      z.style.transform = `translateY(${grenze}px)`;
+      const y = mitten[von] + grenze;
+      nach = mitten.filter((m, i) => i !== von && m < y).length;
+      zeilen.forEach((r, i) => {
+        if (i === von) return;
+        const s = von < nach && i > von && i <= nach ? -schritt : von > nach && i >= nach && i < von ? schritt : 0;
+        r.style.transform = s ? `translateY(${s}px)` : '';
+      });
+    };
+    const ende = e => {
+      if (e.pointerId !== ev.pointerId) return;
+      document.removeEventListener('pointermove', bewegen);
+      document.removeEventListener('pointerup', ende);
+      document.removeEventListener('pointercancel', ende);
+      if (!zieht) return;
+      routeZieht = false;
+      // Der Tipp nach dem Ziehen soll kein Feld öffnen
+      const schlucken = c => { c.preventDefault(); c.stopPropagation(); };
+      document.addEventListener('click', schlucken, { capture: true, once: true });
+      setTimeout(() => document.removeEventListener('click', schlucken, true), 0);
+      const schl = zeilen.map(r => r.dataset.schl);
+      schl.splice(nach, 0, ...schl.splice(von, 1));
+      routeReihenfolge(schl, e.type === 'pointercancel' ? null : nach !== von);
+    };
+    document.addEventListener('pointermove', bewegen, { passive: false });
+    document.addEventListener('pointerup', ende);
+    document.addEventListener('pointercancel', ende);
+  }));
+}
+
+/** schl: Zeilen von oben nach unten ('ort', 'gleis', 's0' …); geaendert null = Geste abgebrochen. */
+function routeReihenfolge(schl, geaendert) {
+  if (!geaendert) { routeLeiste(); return; }
+  const alt = routeStopps;
+  const f = document.activeElement;
+  if (f && f.blur && $('#routeKopf').contains(f)) f.blur();
+  routeRueck = schl.indexOf('gleis') < schl.indexOf('ort');
+  routeStopps = schl.filter(s => s[0] === 's').map(s => alt[Number(s.slice(1))]);
+  routeStoppWahl = -1;
+  routeStoppTreffer = [];
+  routeZeichnen();
+  if (routeStart) routeRechnen();
+  else routeLeiste();
+}
+
 function routeKopfZeichnen() {
   const k = $('#routeKopf');
   k.hidden = false;
   const altFeld = $('#routeStartFeld');
   const ortKnopf = $('#routeOrt');
+  const wort = routeWort();
   const platzhalter = routeWartetAufOrt ? 'Standort wird bestimmt …'
-    : routeKarteWahl ? 'Auf die Karte tippen …' : 'Start: Adresse oder Ort';
-  if (altFeld && document.activeElement === altFeld) {
-    ortKnopf.classList.toggle('is-on', routeVomOrt);
-    ortKnopf.classList.toggle('wartet', routeWartetAufOrt);
-    altFeld.placeholder = platzhalter;
+    : routeKarteWahl ? 'Auf die Karte tippen …' : `${wort}: Adresse oder Ort`;
+  if (routeZieht) return;            // erst nach dem Loslassen neu, sonst verliert die Geste ihre Zeile
+  const fokus = document.activeElement;
+  if (fokus && fokus.tagName === 'INPUT' && k.contains(fokus)) {
+    if (altFeld) {
+      ortKnopf.classList.toggle('is-on', routeVomOrt);
+      ortKnopf.classList.toggle('wartet', routeWartetAufOrt);
+      altFeld.placeholder = platzhalter;
+    }
     return;
   }
-  k.innerHTML = `
-    <div class="rk-zeile">
-      <span class="rk-start" aria-hidden="true"></span>
+  const ortZeile = `
+    <div class="rk-zeile" data-schl="ort">
+      ${routeRueck ? IKON_ZIEL_MARKE : '<span class="rk-start" aria-hidden="true"></span>'}
       <div class="route-feld">
         <input id="routeStartFeld" type="search" enterkeyhint="search" autocomplete="off" spellcheck="false"
-               aria-label="Start als Adresse oder Ort" value="${esc(routeSuchText)}" placeholder="${platzhalter}">
+               aria-label="${wort} als Adresse oder Ort" value="${esc(routeSuchText)}" placeholder="${platzhalter}">
         <button type="button" id="routeOrt" class="route-ort${routeVomOrt ? ' is-on' : ''}${routeWartetAufOrt ? ' wartet' : ''}"
-                aria-label="Start am eigenen Standort" title="Start am eigenen Standort">${IKON_STANDORT}</button>
+                aria-label="${wort} am eigenen Standort" title="${wort} am eigenen Standort">${IKON_STANDORT}</button>
       </div>
-    </div>
-    <span class="rk-weg" aria-hidden="true"></span>
-    <div class="rk-zeile">
-      <svg class="rk-ziel" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21.5C7.8 16.6 5.5 13.3 5.5 10a6.5 6.5 0 1 1 13 0c0 3.3-2.3 6.6-6.5 11.5z"/><circle cx="12" cy="10" r="2.3"/></svg>
+    </div>`;
+  const gleisZeile = `
+    <div class="rk-zeile" data-schl="gleis">
+      ${routeRueck ? '<span class="rk-start" aria-hidden="true"></span>' : IKON_ZIEL_MARKE}
       <p class="rk-text">${esc(routeZielName || 'Punkt an der Strecke')}</p>
+    </div>`;
+  const stoppZeilen = routeStopps.map((s, i) => `
+    <div class="rk-zeile" data-schl="s${i}">
+      <span class="rk-stopp" aria-hidden="true"></span>
+      <div class="route-feld">
+        <input class="route-stopp-feld" data-stopp="${i}" type="search" enterkeyhint="search" autocomplete="off"
+               spellcheck="false" aria-label="Stopp ${i + 1} als Adresse oder Ort" value="${esc(s.text)}"
+               placeholder="${routeStoppWahl === i ? 'Auf die Karte tippen …' : 'Stopp: Adresse oder Ort'}">
+        ${routeErg && routeErg.ankunft.has(s) ? `<span class="rk-eta" title="Fahrzeit ab Start bis hier">${esc(routeDauer(routeErg.ankunft.get(s)))}</span>` : ''}
+        <button type="button" class="route-ort route-stopp-weg" data-stopp-weg="${i}"
+                aria-label="Stopp ${i + 1} entfernen" title="Stopp entfernen">${IKON_X_KLEIN}</button>
+      </div>
+    </div>`);
+  const zeilen = routeRueck ? [gleisZeile, ...stoppZeilen, ortZeile] : [ortZeile, ...stoppZeilen, gleisZeile];
+  k.innerHTML = `
+    <div class="rk-reihe">
+      <div class="rk-liste">${zeilen.join('<span class="rk-weg" aria-hidden="true"></span>')}</div>
     </div>
+    ${routeStopps.length < ROUTE_STOPPS_MAX
+      ? `<button type="button" class="rk-zeile rk-plus">${IKON_PLUS}<span class="rk-text">Stopp hinzufügen</span></button>` : ''}
     <div id="routeVorschlag" class="suggest route-vorschlag" role="listbox" hidden></div>`;
 
+  // Knöpfe nehmen den Fokus nicht: sonst baut das blur des Felds den Kopf neu, bevor der Klick ankommt
+  k.querySelectorAll('button').forEach(b => b.addEventListener('mousedown', ev => ev.preventDefault()));
   k.querySelector('#routeOrt').addEventListener('click', routeVomStandort);
+  routeZiehenBinden(k.querySelector('.rk-liste'));
+  const plus = k.querySelector('.rk-plus');
+  if (plus) plus.addEventListener('click', routeStoppDazu);
+  k.querySelectorAll('[data-stopp-weg]').forEach(b =>
+    b.addEventListener('click', () => routeStoppWeg(Number(b.dataset.stoppWeg))));
+
   const feld = k.querySelector('#routeStartFeld');
   feld.addEventListener('input', () => routeSuchen(feld.value));
   // Steht schon ein Start drin, ersetzt das Tippen ihn ganz
-  feld.addEventListener('focus', () => { if (feld.value) feld.select(); routeTrefferZeigen(); });
+  feld.addEventListener('focus', () => {
+    routeStoppWahl = -1;
+    if (feld.value) feld.select();
+    routeTrefferZeigen();
+  });
   feld.addEventListener('keydown', ev => {
     if (ev.key === 'Enter') { ev.preventDefault(); routeTrefferNehmen(routeTreffer[0]); }
     else if (ev.key === 'Escape') { routeTreffer = []; routeTrefferZeigen(); feld.blur(); }
@@ -13867,6 +14163,32 @@ function routeKopfZeichnen() {
     routeTreffer = [];
     routeTrefferZeigen();
     routeKopfZeichnen();     // was beim Tippen liegen blieb (Wert, Platzhalter)
+  });
+
+  k.querySelectorAll('.route-stopp-feld').forEach(f => {
+    const i = Number(f.dataset.stopp);
+    f.addEventListener('input', () => routeStoppSuchen(i, f.value));
+    f.addEventListener('focus', () => {
+      routeKarteWahl = false;
+      // Ein Stopp ohne Lage wartet auf den Tipp; einer mit Lage erst über „Auf der Karte wählen"
+      routeStoppWahl = routeStopps[i] && !routeStopps[i].lage ? i : -1;
+      if (f.value) f.select();
+      routeStoppTreffer = [];
+      routeStoppVorschlag(i);
+    });
+    f.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter') { ev.preventDefault(); routeStoppNehmen(i, routeStoppTreffer[0]); }
+      else if (ev.key === 'Escape') f.blur();
+    });
+    f.addEventListener('blur', () => {
+      if (!routeAn) return;
+      const s = routeStopps[i];
+      if (s && s.lage) s.text = s.name || ROUTE_KARTE;      // Getipptes ohne Treffer verwirft das Feld
+      routeStoppTreffer = [];
+      const box = $('#routeVorschlag');
+      if (box) { box.hidden = true; box.innerHTML = ''; }
+      routeLeiste();
+    });
   });
 }
 

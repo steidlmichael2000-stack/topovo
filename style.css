@@ -1084,6 +1084,7 @@ input[type="range"] { min-width: 0; }
    liegen rechnerisch auf 13/13 wie der Anker. */
 .route-griff.start i { background: #fff; border-color: var(--accent); }
 .route-griff.zufahrt i { left: 6px; top: 6px; width: 14px; height: 14px; background: var(--accent); }
+.route-griff.stopp i { background: #fff; border-color: var(--muted); }
 .route-lbl {
   position: absolute; left: 20px; top: 6px;
   font-size: .72rem; font-weight: 600; line-height: 1; white-space: nowrap; pointer-events: none;
@@ -2140,7 +2141,7 @@ body { font-variant-numeric: tabular-nums; }
 }
 
 /* Start der Route als Adresse: Feld wie die Suchzeile, Treffer klappen darunter auf */
-#routeStartFeld {
+#routeStartFeld, .route-stopp-feld {
   width: 100%; box-sizing: border-box;
   padding: 10px 12px; border: 1px solid transparent; border-radius: var(--r-knopf);
   background: var(--panel-2); color: var(--text); outline: none;
@@ -2148,8 +2149,8 @@ body { font-variant-numeric: tabular-nums; }
 }
 /* Fadenkreuz rechts im Feld: Start am eigenen Standort, in der Signalfarbe, wenn er es ist */
 .route-feld { position: relative; }
-#routeStartFeld { padding-right: 44px; }
-#routeStartFeld::-webkit-search-cancel-button { display: none; }
+#routeStartFeld, .route-stopp-feld { padding-right: 44px; }
+:is(#routeStartFeld, .route-stopp-feld)::-webkit-search-cancel-button { display: none; }
 .route-ort {
   position: absolute; top: 50%; right: 4px; transform: translateY(-50%);
   width: 34px; height: 34px; padding: 0;
@@ -2161,17 +2162,51 @@ body { font-variant-numeric: tabular-nums; }
 .route-ort.is-on { color: var(--accent); }
 .route-ort.wartet svg { animation: route-ort-puls 1s ease-in-out infinite alternate; }
 @keyframes route-ort-puls { to { opacity: .35; } }
-#routeStartFeld::placeholder { color: var(--muted-2); opacity: 1; }
-#routeStartFeld:focus { border-color: var(--accent); }
+:is(#routeStartFeld, .route-stopp-feld)::placeholder { color: var(--muted-2); opacity: 1; }
+:is(#routeStartFeld, .route-stopp-feld):focus { border-color: var(--accent); }
+.route-stopp-weg svg { width: 16px; height: 16px; stroke-width: 2; }
+/* Fahrzeit bis zum Stopp, rechts im Feld vor dem × */
+.route-feld:has(.rk-eta) .route-stopp-feld { padding-right: 104px; }
+.rk-eta {
+  position: absolute; top: 50%; right: 40px; transform: translateY(-50%);
+  width: 60px; text-align: right; pointer-events: none;
+  font-size: .8rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums;
+}
 .route-vorschlag { margin-left: -4px; padding: 4px 0 2px; max-height: 40vh; }
 /* Unter 16 px zoomt Safari auf dem iPhone beim Antippen ins Feld */
-@media (pointer: coarse) { #routeStartFeld { font-size: 1rem; } }
+@media (pointer: coarse) { #routeStartFeld, .route-stopp-feld { font-size: 1rem; } }
 
 /* Route wie in Google Maps: oben Start und Ziel (#routeKopf), unten „Mit dem Auto" */
 .bar-route { flex: none; padding: 6px 10px 6px 14px; }
 .rk-zeile { display: flex; align-items: center; gap: 12px; min-height: 44px; }
 .rk-zeile .route-feld { flex: 1 1 auto; min-width: 0; }
-.rk-weg + .rk-zeile .rk-text { border-top: 1px solid var(--line); }
+.rk-weg + .rk-zeile :is(.rk-text, .route-feld), .rk-plus .rk-text { border-top: 1px solid var(--line); }
+.rk-reihe { display: flex; align-items: center; }
+.rk-liste { flex: 1 1 auto; min-width: 0; }
+/* Zeilen ziehen, überall auf der Zeile (kein Schwenken unter dem Finger); im Feld bleibt der Textzeiger */
+.rk-liste .rk-zeile { touch-action: none; position: relative; }
+@media (pointer: fine) { .rk-liste :is(.rk-start, .rk-stopp, .rk-ziel, .rk-text) { cursor: grab; } }
+.rk-sortiert .rk-zeile { transition: transform .15s var(--auf); }
+.rk-sortiert .rk-zeile.rk-zieht {
+  transition: none; z-index: 2; cursor: grabbing;
+  /* deckend: --panel-2 allein ist durchscheinend, die Zeile darunter stand sonst doppelt im Text */
+  background: linear-gradient(var(--panel-2), var(--panel-2)), var(--bg);
+  border-radius: var(--r-klein); box-shadow: 0 4px 14px rgb(0 0 0 / .28);
+}
+.rk-sortiert .rk-zieht input { cursor: grabbing; }
+.rk-sortiert .rk-weg { visibility: hidden; }
+/* Stopp: grauer Ring, kleiner als der Start */
+.rk-stopp {
+  flex: none; width: 12px; height: 12px; margin: 0 3px; box-sizing: border-box;
+  border-radius: 50%; border: 2px solid var(--muted); background: var(--panel);
+}
+.rk-plus {
+  width: 100%; padding: 0; border: none; background: none; cursor: pointer; text-align: left;
+  font: inherit; color: var(--muted);
+}
+.rk-plus .rk-text { color: var(--muted); }
+.rk-plus:hover .rk-text { color: var(--text); }
+.rk-plus-ikon { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
 /* Start: Punkt mit weißem Rand wie der Startgriff auf der Karte; Ziel: Marke in der Signalfarbe */
 .rk-start {
   flex: none; width: 14px; height: 14px; margin: 0 2px; box-sizing: border-box;
@@ -2188,10 +2223,13 @@ body { font-variant-numeric: tabular-nums; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-size: .92rem; color: var(--text);
 }
-.bar-route #routeStartFeld { background: none; padding-left: 0; border-radius: 0; border: 0; }
-.bar-route #routeStartFeld:focus { border: 0; }
+.bar-route :is(#routeStartFeld, .route-stopp-feld) { background: none; padding-left: 0; border-radius: 0; border: 0; }
+.bar-route :is(#routeStartFeld, .route-stopp-feld):focus { border: 0; }
 .route-zeit { margin: 6px 0 2px; font-size: 1.5rem; font-weight: 500; }
 .route-zeit small { font-size: 1rem; font-weight: 500; color: var(--muted); }
+/* Rechts neben den Kilometern, darf am Handy umbrechen */
+.route-zeit { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; }
+.route-zeit .route-verkehr { font-size: .78rem; font-weight: 400; color: var(--muted); }
 
 @media (max-width: 1009.98px) {
   /* Am Handy statt der Suchzeile oben */
@@ -2686,6 +2724,8 @@ body { font-variant-numeric: tabular-nums; }
 [data-ik="plus"] { --ik: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 5v14M5 12h14'/%3E%3C/svg%3E"); }
 [data-ik="blatt"] { --ik: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 3h8.5L18 6.5V21H6zM14.5 3v3.5H18M9 12.5h6M9 16h6'/%3E%3C/svg%3E"); }
 [data-ik="pin"] { --ik: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21.3s-6.6-6.1-6.6-11.2a6.6 6.6 0 0 1 13.2 0c0 5.1-6.6 11.2-6.6 11.2z'/%3E%3Ccircle cx='12' cy='10.1' r='2.4'/%3E%3C/svg%3E"); }
+/* Navigationspfeil (Knopf „In Google Maps navigieren“ der Routenleiste) */
+[data-ik="navi"] { --ik: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3.5 11.2 20 4l-7.2 16.5-2.1-7.3z'/%3E%3C/svg%3E"); }
 [data-ik="route"] { --ik: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='5.6' cy='18' r='2.2'/%3E%3Cpath d='M7.8 18H15a3 3 0 0 0 0-6H9a3 3 0 0 1 0-6h9.2'/%3E%3Cpath d='M15.6 3.4 18.2 6l-2.6 2.6'/%3E%3C/svg%3E"); }
 [data-ik="karte"] { --ik: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 6.5l6-2.5 6 2.5 6-2.5v13.5l-6 2.5-6-2.5-6 2.5zM9 4v13.5M15 6.5V20'/%3E%3C/svg%3E"); }
 [data-ik="mond"] { --ik: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.9' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19.5 14.5A8 8 0 1 1 9.5 4.5a6.5 6.5 0 0 0 10 10z'/%3E%3C/svg%3E"); }

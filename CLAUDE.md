@@ -627,6 +627,15 @@ Aufgebaut wie die Route in Google Maps (Bildschirmfoto des Nutzers, 03.11.2026):
 `data-art="route"` (nicht `werkzeug`) als „Mit dem Auto" mit Dauer, Länge, Hinweisen. Ab 1010 px stehen beide
 in der Leiste unter der Suche. `routeKopfZeichnen` baut den Kopf nicht neu, solange im Feld getippt wird.
 `kartePassen` hält am Handy oben den Kopf und unten `--bh` frei.
+**Stopps, Reihenfolge, Google Maps** (03.12.2026, v176, so gewünscht): `routeStopps` (bis `ROUTE_STOPPS_MAX` 5, je
+`{ lage, text, name }`) stehen in Fahrtreihenfolge zwischen den Enden; `routeRueck` dreht die Fahrt (Strecke → Ort im
+Feld), `routeStart` bleibt immer der Ort im Feld. Valhalla bekommt `routePunkte()`, `routeErg` merkt `rueck`,
+`gleisEnde` und `ankunft` (Map Stopp → Sekunden ab Start, aus `legs`, in der Stoppzeile als `.rk-eta`). Einen
+Tauschknopf gibt es **nicht** (⇅ auf Wunsch wieder entfernt): Die Zeilen werden überall gezogen, auch im Feld und mit
+der Maus (`routeZiehenBinden`, ab 8 px senkrecht, `routeZieht` sperrt das Neuzeichnen), `routeReihenfolge` lässt Ort
+und Strecke die Enden bleiben. „In Google Maps navigieren“ (`routeGoogleUrl`, Maps URLs ohne Schlüssel) übergibt
+Zufahrt als Endpunkt, Stopps als `waypoints`, ohne `origin` bei „Mein Standort“ — Datenschutz in `impressum.html` nennt
+das. „ohne Verkehr, real oft länger“ steht rechts neben den Kilometern (`.route-verkehr`).
 
 ## Service Worker: nichts vor dem Ausliefern abwarten (November 2026)
 

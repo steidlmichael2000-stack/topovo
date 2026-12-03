@@ -524,6 +524,14 @@ const HILFE = {
         'Endpunkt lassen sich ziehen. Liegt die Straße auf der falschen Seite der Gleise, den Endpunkt auf ' +
         'eine andere Zufahrt ziehen.',
       ziel: () => tourSichtbar('#routeStartFeld')
+    },
+    {
+      titel: 'Stopps',
+      text: 'Bis zu fünf Stopps unterwegs: Adresse ins neue Feld schreiben oder auf die Karte tippen. ' +
+        'Stopps lassen sich auf der Karte ziehen, das × im Feld nimmt sie wieder heraus. Die Reihenfolge ' +
+        'ändert sich, indem man eine Zeile oben antippt und nach oben oder unten zieht — Start ans Ende ' +
+        'gezogen tauscht Start und Ziel.',
+      ziel: () => tourSichtbar('#routeKopf .rk-plus')
     }
   ],
 
