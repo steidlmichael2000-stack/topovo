@@ -77,6 +77,10 @@ const WASSER_FS = `
   void main() {
     ivec2 p = ivec2(gl_FragCoord.xy);
     vec4 alt = texelFetch(W, p, 0), f = texelFetch(F, p, 0);
+    /* Außerhalb des Umrisses (Kreis, Polygon) gibt es keine Laserpunkte, das Gelände dort ist nur aufgefüllt:
+     * kein Regen, und was hineinläuft, ist abgeflossen (03.12.2026 — vorher regnete es auf das ganze Quadrat
+     * und Wasser lief aus dem Kreis in erfundenes Gelände und wieder zurück) */
+    if (texelFetch(maske, p, 0).r < 0.5) { gl_FragColor = vec4(0.0, 0.0, alt.b, alt.a); return; }
     float rein = fl(p + ivec2(-1, 0)).y + fl(p + ivec2(1, 0)).x + fl(p + ivec2(0, -1)).w + fl(p + ivec2(0, 1)).z;
     float raus = f.x + f.y + f.z + f.w;
     float auf = regen * texelFetch(maske, p, 0).r;
@@ -136,11 +140,11 @@ const FLAECHE_FS = `
  * Überhöhung von selbst mit. Gezeichnet in die Szene der Punkte, damit
  * Kantenschattierung und Verdeckung des Wassers wie bei den Punkten gehen. */
 const GELAENDE_VS = `
-  uniform highp sampler2D H;
+  uniform highp sampler2D H, maske;
   uniform int m;
   uniform float seite;
   varying vec3 vWelt;
-  varying float vArt;
+  varying float vArt, vMaske;
   varying vec2 vBild;
   void main() {
     // Luftbild: deckt den Ausschnitt genau, unten links = Südwestecke
@@ -148,6 +152,7 @@ const GELAENDE_VS = `
     ivec2 t = ivec2(clamp(floor(uv * float(m - 1) + 0.5), vec2(0.0), vec2(float(m - 1))));
     vec2 h = texelFetch(H, t, 0).rg;
     vArt = h.g;
+    vMaske = texelFetch(maske, t, 0).r;
     vec4 welt = modelMatrix * vec4(position.xy, h.r, 1.0);
     vWelt = welt.xyz;
     gl_Position = projectionMatrix * viewMatrix * welt;
@@ -158,9 +163,11 @@ const GELAENDE_FS = `
   uniform sampler2D bild;
   uniform float mitBild;
   varying vec3 vWelt;
-  varying float vArt;
+  varying float vArt, vMaske;
   varying vec2 vBild;
   void main() {
+    // Nur innerhalb des Umrisses — außerhalb wäre es aufgefülltes, erfundenes Gelände
+    if (vMaske < 0.5) discard;
     vec3 n = normalize(cross(dFdx(vWelt), dFdy(vWelt)));
     if (n.z < 0.0) n = -n;
     float licht = max(0.0, dot(n, normalize(lichtRichtung)));
@@ -281,7 +288,9 @@ function innen(px, py, ecken) {
  * Gibt null zurück, wenn die Grafikkarte nicht in Gleitkommazahlen zeichnen
  * kann oder kein Boden da ist.
  */
-export function regenAnlegen({ renderer, d, seite, tiefeUniforms, lichtRichtung, gebaeude = null, boden = null }) {
+/** umriss: Ecken des Kreises bzw. Polygons in Ansichtskoordinaten (wie info.umriss minus d.mitte), oder null
+ *  beim Rahmen — dann regnet es auf das ganze Quadrat wie bisher. */
+export function regenAnlegen({ renderer, d, seite, tiefeUniforms, lichtRichtung, gebaeude = null, boden = null, umriss = null }) {
   if (boden) BODEN = new Set(boden);
   if (!renderer.extensions.get('EXT_color_buffer_float')) return { fehler: 'Die Grafikkarte kann hier nicht in Gleitkommazahlen rechnen.' };
   const r = rasterBauen(d, seite, gebaeude);
@@ -334,7 +343,7 @@ export function regenAnlegen({ renderer, d, seite, tiefeUniforms, lichtRichtung,
   // Geländemodell (laser.js hängt es in die Szene der Punkte, anfangs aus)
   const gelaendeMat = new THREE.ShaderMaterial({
     vertexShader: GELAENDE_VS, fragmentShader: GELAENDE_FS,
-    uniforms: { H: { value: hTex }, m: { value: m }, lichtRichtung, seite: { value: seite },
+    uniforms: { H: { value: hTex }, maske: { value: maskeTex }, m: { value: m }, lichtRichtung, seite: { value: seite },
       bild: { value: null }, mitBild: { value: 0 } }
   });
   let bildTex = null;
@@ -361,6 +370,7 @@ export function regenAnlegen({ renderer, d, seite, tiefeUniforms, lichtRichtung,
   leeren();
 
   const zustand = { zeit: 0, regenMmH: 30, dauerH: 1, versickernMmH: 5, flaecheZellen: m * m };
+  if (umriss && umriss.length > 2) bereichSetzen(umriss.map(([x, y]) => ({ x, y })));
 
   /** Regnet nur im Vieleck (oder überall bei null). */
   function bereichSetzen(ecken) {

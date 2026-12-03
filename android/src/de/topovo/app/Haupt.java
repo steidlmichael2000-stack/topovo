@@ -382,6 +382,7 @@ public class Haupt extends Activity {
             Uri download;     // in Downloads, sonst Teilen
             File datei;
             String name, mime;
+            boolean ansehen;  // nach dem Schreiben im PDF-Betrachter öffnen statt teilen (1.7)
         }
 
         /** Ob libtopovo.so geladen ist (Laserkacheln nativ entpacken, Nativ.java) */
@@ -428,6 +429,17 @@ public class Haupt extends Activity {
         @JavascriptInterface
         public void eingangFertig(int n) {
             synchronized (eingang) { for (int k = 0; k < n && !eingang.isEmpty(); k++) eingang.remove(0); }
+        }
+
+        /** Wie beginn, aber mit Art: "download", "teilen" oder "ansehen" (1.7, 03.12.2026 gewünscht: das PDF
+         *  erst ansehen, nicht gleich teilen). "ansehen" schreibt wie "teilen" in cache/teilen/ und öffnet
+         *  die Datei in ende() mit ACTION_VIEW. */
+        @JavascriptInterface
+        public synchronized int beginnArt(String name, String mime, String art) {
+            int id = beginn(name, mime, !"download".equals(art));
+            Ausgabe a = offen.get(id);
+            if (a != null) a.ansehen = "ansehen".equals(art);
+            return id;
         }
 
         @JavascriptInterface
@@ -492,6 +504,15 @@ public class Haupt extends Activity {
                 w.put(MediaStore.MediaColumns.IS_PENDING, 0);
                 getContentResolver().update(a.download, w, null, null);
                 runOnUiThread(() -> Toast.makeText(Haupt.this, "In Downloads gespeichert: " + a.name, Toast.LENGTH_LONG).show());
+            } else if (a.ansehen) {
+                Uri u = new Uri.Builder().scheme("content").authority(Teilen.STELLE).appendPath(a.name).build();
+                Intent i = new Intent(Intent.ACTION_VIEW).setDataAndType(u, a.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                runOnUiThread(() -> {
+                    try { startActivity(i); }
+                    catch (android.content.ActivityNotFoundException e) {
+                        Toast.makeText(Haupt.this, "Keine App zum Ansehen gefunden — bitte Teilen nehmen.", Toast.LENGTH_LONG).show();
+                    }
+                });
             } else {
                 Uri u = new Uri.Builder().scheme("content").authority(Teilen.STELLE).appendPath(a.name).build();
                 Intent i = new Intent(Intent.ACTION_SEND).setType(a.mime).putExtra(Intent.EXTRA_STREAM, u)

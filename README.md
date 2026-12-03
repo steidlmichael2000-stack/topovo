@@ -1792,7 +1792,10 @@ App ohne CDN und offline läuft. MapLibre zeichnet die dunkle Karte sowie Straß
 [copc.js](https://github.com/connormanning/copc.js) (MIT) mit
 [laz-perf](https://github.com/hobuinc/laz-perf) (Apache-2.0, `vendor/copc/`), aus dem PW-Viewer
 übernommen; beide werden erst geladen, wenn jemand Laserpunkte öffnet. Laserpunkte: Bayerische
-Vermessungsverwaltung (CC BY 4.0).
+Vermessungsverwaltung (CC BY 4.0), Geobasis NRW (dl-de/zero-2-0), GeoBasis-DE/LGB Brandenburg
+(dl-de/by-2-0). Flurstücke im Laserviewer: Geobasis NRW und GeoBasis-DE/LGB (ALKIS vereinfacht).
+Österreich: Orthofoto und Geländeschummerung [basemap.at](https://basemap.at/) (CC BY 4.0). Route:
+Valhalla beim [FOSSGIS e.V.](https://www.fossgis.de/), Daten © OpenStreetMap-Mitwirkende (ODbL).
 
 **Quellenvermerke (CC BY 4.0, am 06.11.2026 geprüft).** Die Lizenz verlangt den Urheber, einen
 Hinweis auf Änderungen und einen Verweis auf den Lizenztext, und zwar dort, wo die Daten zu sehen

@@ -34,8 +34,10 @@ if (window.TopovoAndroid) {
   /* Der WebView kann weder blob:-Downloads noch navigator.share. Beides geht hier über die App:
    * Datei in Stücken als Base64 hinüber (3 MB, durch 3 teilbar, also ohne Füllzeichen mittendrin),
    * gespeichert unter Downloads oder an das Teilen-Menü von Android gegeben. */
-  const androidDatei = async (blob, name, teilen) => {
-    const id = A.beginn(String(name || 'Topovo'), blob.type || '', !!teilen);
+  // art: false = Downloads, true = Teilen, 'ansehen' = im PDF-Betrachter öffnen (ab APK 1.7, sonst Teilen)
+  const androidDatei = async (blob, name, art) => {
+    const id = art === 'ansehen' && A.beginnArt ? A.beginnArt(String(name || 'Topovo'), blob.type || '', 'ansehen')
+      : A.beginn(String(name || 'Topovo'), blob.type || '', !!art);
     if (id < 0) throw new Error('Android: Datei nicht angelegt');
     const STUECK = 3 * 1024 * 1024;
     try {
@@ -87,6 +89,7 @@ if (window.TopovoAndroid) {
     A.eingangFertig(liste.length);
     kmlOeffnen(dateien);
   };
+  window.androidAnsehen = (blob, name) => androidDatei(blob, name, 'ansehen');
   navigator.canShare = d => !!(d && ((d.files && d.files.length) || d.url || d.text));
   navigator.share = async d => {
     if (d && d.files && d.files.length) return androidDatei(d.files[0], d.files[0].name, true);
@@ -3650,6 +3653,25 @@ function kachelnNeu() {
   glFehlerQuellen.clear();
   if (map) map.eachLayer(l => { if (l._fehler && l.redraw) { l._fehler = false; l.redraw(); neu = true; } });
   if (neu) kachelnVersuche++;
+}
+/* Haarrisse zwischen den Kacheln (03.12.2026, Mi 9T Pro, Pixeldichte 2,75): Leaflet legt die Kacheln Kante an
+ * Kante auf ganze CSS-Pixel; bei krummer Pixeldichte rundet der Browser die Kanten verschieden, und zwischen
+ * zwei Kacheln bleibt eine dunkle Linie stehen (waagerecht und senkrecht alle 256 px). Jede Kachel ragt dann
+ * einen halben CSS-Pixel über ihre rechte und untere Kante — der Nachbar deckt es zu. Leaflets plus-lighter
+ * half auf dem Mi 9T Pro (WebView) nicht. Nur bei krummer Dichte:
+ * bei 1, 2, 3 tritt es nicht auf, und dort bleibt jede Kachel pixelgenau. */
+if ((window.devicePixelRatio || 1) % 1) {
+  const initTile = L.GridLayer.prototype._initTile;
+  L.GridLayer.include({
+    _initTile(tile) {
+      initTile.call(this, tile);
+      const s = this.getTileSize();
+      tile.style.width = `${s.x + 0.5}px`;
+      tile.style.height = `${s.y + 0.5}px`;
+      // Leaflets eigener Nahtschutz (plus-lighter: Kantenpixel addieren) machte den Überlapp zur hellen Linie
+      tile.style.mixBlendMode = 'normal';
+    }
+  });
 }
 L.GridLayer.addInitHook(function () {
   this.on('tileerror', () => { this._fehler = true; kachelnNeuSpaeter(); });
@@ -8922,6 +8944,23 @@ const LASER_LAENDER = {
     boden: [2],
     baumKlassen: [],
     luftbild: true, kataster: true, gebaeude: false
+  },
+  /* Baden-Württemberg (03.12.2026, so gewünscht): Das LGL gibt keine Laserpunkte offen heraus. Statt dessen
+   * eine Ersatzwolke aus DGM1 und DOM1 (je 1 m, über den Worker wie im Profil) — laserErsatzDaten. Der
+   * Nutzer fand, sie sehe „fast genauso aus wie die Punktwolke selbst“; gröber ist sie trotzdem: eine
+   * Oberfläche von oben, nichts unter den Kronen, Wände nur angedeutet. Darum nennt die Quelle das. Kein
+   * Export, kein Speichern auf dem Gerät (es gibt kein LAZ), dafür das Bodenraster direkt aus dem DGM. */
+  bw: {
+    rahmen: HOEHEN_RAHMEN.bw,
+    ersatz: ['dgm1-bw', 'dom1-bw'],
+    quelle: 'LGL-BW (2026), dl-de/by-2-0 — aus DGM1 und DOM1 erzeugt, keine Laserpunkte',
+    quelleKurz: '© LGL-BW (dl-de/by-2-0), aus DGM1/DOM1',
+    lazName: 'des LGL',
+    datenName: 'Gelände- und Oberflächenmodell',
+    klassen: 'bw',
+    boden: [2],
+    baumKlassen: [],
+    luftbild: true, kataster: false, gebaeude: true
   }
 };
 /* UTM-Zone je Land. Brandenburg rechnet in UTM 33 — mit UTM 32 lägen Strecken dort bis 0,3 % zu lang.
@@ -8929,7 +8968,7 @@ const LASER_LAENDER = {
  * 368 000): Kachelnamen (`33368_5808`) kommen so nie mit UTM-32-Kacheln in NRW durcheinander, die
  * ganze Kachelrechnung (÷ 1000) bleibt, und lzZurueck erkennt die Zone allein an der Größe der Zahl.
  * Hinaus (Luftbild, Kataster, Export) geht der Rechtswert ohne Ziffer mit EPSG:25833. */
-const LASER_ZONE = { by: 32, nw: 32, bb: 33 };
+const LASER_ZONE = { by: 32, nw: 32, bb: 33, bw: 32 };
 let laserZone = 32;
 const zoneVersatz = z => z === 32 ? 0 : z * 1e6;
 const lzHinIn = (z, lat, lon) => z === 32 ? utm32Hin(lat, lon) : tmHin(lat, lon, ELL_GRS80, 6 * z - 183, 0.9996, z * 1e6 + 5e5);
@@ -9338,7 +9377,8 @@ async function laserKostra(e, n) {
 /* land 'by': 2-km-Kacheln der BVV, 'nw': 1-km-Kacheln von Geobasis NRW (gebaeudeKachel) */
 const laserGebaeude = (land = 'by') => async (e0, n0, e1, n1) => {
   // Für den Export auch über mehrere Kacheln: jede Kachel dazwischen
-  const km = land === 'nw' ? 1 : LOD2_KACHEL / 1000, kacheln = new Set();
+  // Bayern 2-km-Kacheln, NRW und BW 1 km (BW lief bis 03.12.2026 fälschlich mit 2 km — nie benutzt, bis zur BW-Ersatzwolke)
+  const km = land === 'by' ? LOD2_KACHEL / 1000 : 1, kacheln = new Set();
   for (let e = Math.floor(e0 / 1000 / km); e <= Math.floor(e1 / 1000 / km); e++)
     for (let n = Math.floor(n0 / 1000 / km); n <= Math.floor(n1 / 1000 / km); n++) kacheln.add(`${e * km}_${n * km}`);
   const listen = await Promise.all([...kacheln].map(k => gebaeudeKachel(...k.split('_').map(Number), land)));
@@ -9764,6 +9804,7 @@ function laserGroessenHolen() {
   for (const k of laserKacheln()) {
     if (laserGroessen.has(k) || laserGeraet.has(k)) continue;
     if (laserGrenzen && !laserLandVon(k)) { laserGroessen.set(k, 0); continue; }   // in keinem Land mit Laserpunkten
+    if (laserErsatzKachel(k)) { laserGroessen.set(k, -3); continue; }             // wird erzeugt, nichts zu laden
     laserGroessen.set(k, null);
     laserAdresse(k)
       .then(url => fetch(url, { method: 'HEAD' }))
@@ -9789,7 +9830,7 @@ function laserTipp(latlng) {
   if (laserUmrissArt()) { laserEckeTipp(L.latLng(latlng)); return; }
   const land = laserLandBei(lat, lng);
   if (!land) {
-    laserFehler = 'Laserpunkte gibt es offen nur in Bayern, NRW und Brandenburg.';
+    laserFehler = 'Laserpunkte gibt es offen nur in Bayern, NRW und Brandenburg, in Baden-Württemberg einen Ersatz aus DGM und DOM.';
     laserLeiste();
     return;
   }
@@ -9953,6 +9994,7 @@ async function laserLaden(auswahl = null) {
     laserLeiste();
     return;
   }
+  if (land.ersatz) { laserErsatzLaden(landKey, land, namen, auswahl); return; }
   const kacheln = await Promise.all(namen.map(async kachel => {
     let url = await laserAdresse(kachel);
     // Nativ: die App greift den Download nur mit diesem Zeichen ab (die Weiterleitung achtet nur auf den Pfad)
@@ -10046,6 +10088,118 @@ async function laserLaden(auswahl = null) {
     ...(land.boden ? { boden: land.boden } : {}) });
 }
 
+/* ---------- Ersatzwolke aus DGM und DOM (03.12.2026, Baden-Württemberg) ----------
+ * Für Länder ohne offene Laserpunkte (LASER_LAENDER[…].ersatz = [DGM-Art, DOM-Art] aus hoehen.js): ein Punkt
+ * je Rasterzelle auf dem DGM (Klasse 2, leicht verwackelt, sonst sieht man das Gitter), und wo das DOM mehr
+ * als ERSATZ_UEBER darüber liegt, einer auf der Oberfläche (Klasse 20). Abstand so, dass höchstens
+ * LASER_MAX_PUNKTE herauskommen (≥ 0,5 m; das DGM hat 1 m). Normalen aus der Neigung des jeweiligen Rasters,
+ * das Bodenraster (Darstellung „Gelände“, Regen) direkt aus dem DGM. Gibt dieselbe Form wie laser-werk.js. */
+const ERSATZ_UEBER = 1;
+async function laserErsatzDaten([dgmArt, domArt], { e0, n0, e1, n1 }, umriss) {
+  const seite = e1 - e0, ce = (e0 + e1) / 2, cn = (n0 + n1) / 2, h = seite / 2;
+  const abstand = Math.max(0.5, seite / Math.sqrt(LASER_MAX_PUNKTE / 1.5)), k = Math.ceil(seite / abstand), N = k * k;
+  const drin = [], ost = [], nord = [];
+  for (let r = 0; r < k; r++) for (let c = 0; c < k; c++) {
+    const e = e0 + (c + 0.2 + 0.6 * Math.random()) * abstand, n = n0 + (r + 0.2 + 0.6 * Math.random()) * abstand;
+    if (umriss && !laserImUmriss(umriss, e, n)) continue;
+    drin.push(r * k + c); ost.push(e); nord.push(n);
+  }
+  const O = Float64Array.from(ost), Nd = Float64Array.from(nord);
+  /* Das DOM mit dem nächsten Rasterwert, nicht bilinear: bilinear zog zwischen Dach- und Bodenzelle eine schräge
+   * Fläche wie ein über die Kante gespanntes Tuch (03.12.2026 bemerkt). So enden Dächer an der Traufe, und an der
+   * Wand bleibt eine Lücke wie bei echten Laserpunkten. Das DGM bleibt bilinear (Gelände ist stetig). */
+  const [dgmW, domW] = await Promise.all([hoehenWerte(dgmArt, O, Nd), hoehenWerte(domArt, O, Nd, 'nachbar')]);
+  const dgm = new Float32Array(N).fill(NaN), dom = new Float32Array(N).fill(NaN), lage = new Float32Array(2 * N);
+  drin.forEach((j, i) => { dgm[j] = dgmW[i]; dom[j] = domW[i]; lage[2 * j] = ost[i] - ce; lage[2 * j + 1] = nord[i] - cn; });
+  let n = 0, zMin = Infinity, zMax = -Infinity;
+  for (let j = 0; j < N; j++) {
+    if (dgm[j] !== dgm[j]) continue;
+    n++; zMin = Math.min(zMin, dgm[j]); zMax = Math.max(zMax, dgm[j]);
+    if (dom[j] === dom[j] && dom[j] - dgm[j] > ERSATZ_UEBER) { n++; zMax = Math.max(zMax, dom[j]); }
+  }
+  if (!n) throw new Error('Hier gibt es kein Geländemodell.');
+  const xyz = new Float32Array(3 * n), klasse = new Uint8Array(n), staerke = new Uint16Array(n), normalen = new Int8Array(3 * n);
+  const wert = (w, r, c, j) => { r = Math.min(k - 1, Math.max(0, r)); c = Math.min(k - 1, Math.max(0, c)); const v = w[r * k + c]; return v === v ? v : w[j]; };
+  const normale = (w, j, o) => {
+    const r = (j / k) | 0, c = j % k;
+    const dx = (wert(w, r, c + 1, j) - wert(w, r, c - 1, j)) / (2 * abstand), dy = (wert(w, r + 1, c, j) - wert(w, r - 1, c, j)) / (2 * abstand);
+    const l = Math.hypot(dx, dy, 1);
+    normalen[o] = Math.round(-dx / l * 127); normalen[o + 1] = Math.round(-dy / l * 127); normalen[o + 2] = Math.round(127 / l);
+  };
+  const gz = new Float32Array(N), art = new Uint8Array(N).fill(2);
+  let m = 0, boden = 0;
+  for (let j = 0; j < N; j++) {
+    if (dgm[j] !== dgm[j]) continue;
+    gz[j] = dgm[j] - zMin; art[j] = 0;
+    const lagen = dom[j] === dom[j] && dom[j] - dgm[j] > ERSATZ_UEBER ? [[dgm[j], 2, dgm], [dom[j], 20, dom]] : [[dgm[j], 2, dgm]];
+    for (const [z, kl, w] of lagen) {
+      xyz[3 * m] = lage[2 * j]; xyz[3 * m + 1] = lage[2 * j + 1]; xyz[3 * m + 2] = z - zMin;
+      klasse[m] = kl;
+      normale(w, j, 3 * m);
+      if (kl === 2) boden++;
+      m++;
+    }
+  }
+  return { art: 'fertig', anzahl: n, schritt: 1, fehlen: [], zeiten: null, mitte: [ce, cn], zMin, zMax, iMax: 1, kacheln: [],
+    xyz, klasse, staerke, normalen, klassen: [[2, boden], [20, n - boden]],
+    gitter: { z: gz, art, nx: k, ny: k, zelle: abstand, x0: -h, y0: -h, deck: null } };
+}
+
+/** Wie laserLaden, nur ohne Worker: die Ersatzwolke erzeugen und dieselbe Ansicht öffnen. */
+async function laserErsatzLaden(landKey, land, namen, auswahl) {
+  let bereich = laserBereich();
+  if (auswahl) {
+    const es = auswahl.umriss.map(p => p[0]), ns = auswahl.umriss.map(p => p[1]);
+    const ce = (Math.min(...es) + Math.max(...es)) / 2, cn = (Math.min(...ns) + Math.max(...ns)) / 2;
+    const s = Math.ceil(Math.max(Math.max(...es) - Math.min(...es), Math.max(...ns) - Math.min(...ns)));
+    bereich = { e0: ce - s / 2, n0: cn - s / 2, e1: ce + s / 2, n1: cn + s / 2 };
+  }
+  const seite = bereich.e1 - bereich.e0;
+  const umriss = auswahl ? auswahl.umriss.map(p => p.slice()) : laserUmrissArt() ? laserUmriss.map(p => p.slice()) : null;
+  const unterzeile = umriss ? `${auswahl ? 'Limitbox' : laserArt === 'rechteck' ? 'Rechteck' : laserArt === 'kreis'
+    ? `Kreis r = ${Math.round(laserKreisRadius(umriss)).toLocaleString('de-DE')} m` : 'Polygon'} · ${flaecheText(laserUmrissFlaeche(umriss))}`
+    : laserArt === 'kacheln' ? `${namen.length} ${namen.length === 1 ? 'Kachel' : 'Kacheln'} · ${seite} × ${seite} m` : null;
+  const ansichtOffen = !!laserSchliessen;
+  laserLaedt = { art: 'ersatz', nr: 0, von: 1, wert: 0, gesamt: 0 };
+  laserFehler = '';
+  laserLeiste();
+  if (ansichtOffen) laserSchliessen.hinweis(laserStand(laserLaedt).text);
+  let daten;
+  try {
+    daten = await laserErsatzDaten(land.ersatz, bereich, umriss);
+  } catch (err) {
+    console.warn(err);
+    laserLaedt = null;
+    laserFehler = err.message || 'Das Geländemodell ließ sich nicht laden.';
+    if (ansichtOffen && laserSchliessen) laserSchliessen.hinweis(laserFehler);
+    laserLeiste();
+    return;
+  }
+  laserLaedt = null;
+  if (!laserAn) return;
+  try {
+    const { laserAnsicht } = await import('./laser.js');
+    if (!laserAn) return;
+    laserGeladenUmriss = umriss;
+    if (laserSchliessen) { laserTausch = true; try { laserSchliessen(); } finally { laserTausch = false; } }
+    laserSchliessen = laserAnsicht(daten, { kachel: namen.join(', '), quelle: land.quelle, quelleKurz: land.quelleKurz,
+      lazName: land.lazName, datenName: land.datenName, seite, nurBoden: false,
+      klassen: land.klassen, boden: land.boden, baumKlassen: land.baumKlassen, ...(unterzeile ? { unterzeile } : {}),
+      dichter: a => laserLaden(a), ...(auswahl ? { ausBox: true, ganz: () => laserLaden(), kamera: auswahl.kamera } : {}),
+      utm: lzHin, utmName: `UTM${laserZone}`, luftbild: land.luftbild ? laserLuftbildUrl(landKey) : null,
+      gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, kostra: laserKostra,
+      achsen: laserAchsen, strassen: laserStrassen, gipfel: laserGipfel, baumpunkte: null, kml: laserKml, kmlStil: laserKmlStil,
+      ziel: laserZiel, kataster: null, flurstuecke: LASER_FLURSTUECKE[landKey] || null, katasterFarbe: parzFarbe(),
+      katasterFarben: PARZ_FARBEN, katasterFarbeSetzen: laserKatasterFarbe, kacheln: [], bereich, umriss },
+      { beimSchliessen: () => { if (!laserTausch) wacheLaserZu(); } });
+    wacheAuffuellen();
+  } catch (err) {
+    console.warn(err);
+    laserFehler = err && err.message === 'WebGL2' ? 'Dieses Gerät kann die 3D-Ansicht nicht zeigen (kein WebGL2).' : '3D-Ansicht ließ sich nicht öffnen.';
+  }
+  laserLeiste();
+}
+
 /* Export aus der 3D-Ansicht: läuft im selben Worker, damit die Kacheln aus
  * dessen Vorrat kommen. auftrag wie in laser-werk.js (exportieren), melden
  * bekommt dessen Meldungen. Schließt die Ansicht, bricht er ab. */
@@ -10071,6 +10225,7 @@ function laserStand(L_) {
   const text = L_.art === 'laden' && L_.geraet ? `Vom Gerät lesen${kachelNr} …`
     : L_.art === 'laden' ? `Laden${kachelNr} … ${laserMB(L_.wert)}${L_.gesamt ? ` von ${laserMB(L_.gesamt)}` : ''}`
     // datei: die entpackte Fassung vom Gerät (<kachel>.pts) — da wird nur gelesen, nicht entpackt
+    : L_.art === 'ersatz' ? 'Gelände- und Oberflächenmodell laden …'
     : L_.art === 'lesen' && L_.datei ? `Entpackt vom Gerät lesen${kachelNr} …`
     : L_.art === 'lesen' && L_.gleichzeitig > 1 ? `Entpacken (${L_.gleichzeitig} Kacheln gleichzeitig) …`
     : L_.art === 'lesen' ? `Entpacken${kachelNr} …`
@@ -10092,8 +10247,17 @@ function laserFortschritt() {
 }
 
 /** „2 Kacheln · 230 MB zu laden" — was der Rahmen kostet. */
+/** Liegt die Kachel in einem Land, für das die Wolke aus DGM und DOM erzeugt wird (Baden-Württemberg)? */
+const laserErsatzKachel = k => { const l = laserLandVon(k); return !!(l && LASER_LAENDER[l].ersatz); };
 function laserKosten() {
   const ks = laserKacheln();
+  if (ks.length && ks.every(laserErsatzKachel)) {
+    const teile = [`${ks.length} ${ks.length === 1 ? 'Kachel' : 'Kacheln'}`, 'aus DGM1 und DOM1 erzeugt, keine Laserpunkte'];
+    if (laserUmrissArt() && laserUmriss) teile.unshift(flaecheText(laserUmrissFlaeche(laserUmriss)));
+    if (ks.length > LASER_KACHELN_MAX) teile.push(`3D höchstens ${LASER_KACHELN_MAX}`);
+    else if (laserZuWeit(ks)) teile.push(`3D nur zusammen in ${LASER_SPANNE_MAX} × ${LASER_SPANNE_MAX} km`);
+    return teile.join(' · ');
+  }
   const fehlt = ks.filter(k => laserGroessen.get(k) === 0 && !laserGeraet.has(k)).length;
   const geraet = ks.filter(k => laserGeraet.has(k) && !laserImSpeicher.has(k)).length;
   const offen = ks.filter(k => laserGroessen.get(k) !== 0 && !laserImSpeicher.has(k) && !laserGeraet.has(k));
@@ -10453,7 +10617,7 @@ function laserLeiste() {
   const keine = !wahl || ks.every(k => laserGroessen.get(k) === 0 && !laserGeraet.has(k));
   const zuViele = ks.length > LASER_KACHELN_MAX || laserZuWeit(ks.filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k)));
   // Speichern: was noch nicht auf dem Gerät liegt und es geben kann
-  const zuSpeichern = ks.filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0);
+  const zuSpeichern = ks.filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0 && !laserErsatzKachel(k));
   const aus = L_ ? ' disabled' : '';
   const inhalt = `
     <div class="seg seg-drei seg-ik-oben" role="group" aria-label="Auswahl">${LASER_ARTEN.map(([art, name]) =>
@@ -11240,7 +11404,7 @@ function profLeiste() {
 
   // Teilen als PDF — dasselbe Zeichen wie in der Ergebnisleiste
   if (profDgm) {
-    kopf += '<button type="button" class="prof-teilen" id="profPdfBtn" aria-label="Als PDF teilen" title="Als PDF teilen">' +
+    kopf += '<button type="button" class="prof-teilen" id="profPdfBtn" aria-label="Als PDF" title="Als PDF — danach ansehen, teilen oder speichern">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="17.5" cy="5.5" r="2.6"/><circle cx="6.5" cy="12" r="2.6"/>' +
       '<circle cx="17.5" cy="18.5" r="2.6"/><path d="M8.74 10.68 15.26 6.82M8.74 13.32l6.52 3.86"/></svg></button>';
   }
@@ -12107,19 +12271,21 @@ function profPdfStand(t) {
   if (el) el.textContent = t; else profLeiste();
 }
 
-/** Auf dem Handy das Teilen-Menü, sonst speichern. Ist die Geste zu lange her
- *  (eine Serie dauert Sekunden), braucht das Teilen einen zweiten Tipp: Dann
- *  kommt { fertig, titel } zurück, sonst null. */
+/** Ein PDF ansehen, bevor man es teilt (03.12.2026 gewünscht): in der App im PDF-Betrachter des Handys
+ *  (ab APK 1.7; ältere teilen), im Browser in einem neuen Tab. Auch window.topovoAnsehen für laser.js. */
+function pdfAnsehen(datei) {
+  if (window.androidAnsehen) { window.androidAnsehen(datei, datei.name).catch(e => { console.warn(e); toast('Ansehen fehlgeschlagen'); }); return; }
+  const url = URL.createObjectURL(datei);
+  if (!window.open(url, '_blank')) pdfSpeichern(datei);
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+}
+window.topovoAnsehen = pdfAnsehen;
+
+/** Auf dem Handy nicht gleich teilen (03.12.2026: man sah das PDF vorher nie), sondern { fertig, titel }
+ *  zurück — die Leiste zeigt dann Ansehen, Teilen, Speichern. Am Rechner speichern. */
 async function pdfRaus(datei, titel) {
   const mobil = window.matchMedia && matchMedia('(pointer: coarse)').matches;
-  if (mobil && navigator.canShare && navigator.canShare({ files: [datei] })) {
-    try {
-      await navigator.share({ files: [datei], title: titel });
-      return null;
-    } catch (err) {
-      return err.name === 'AbortError' ? null : { fertig: datei, titel };
-    }
-  }
+  if (mobil) return { fertig: datei, titel };
   pdfSpeichern(datei);
   toast(`PDF gespeichert: ${datei.name}`);
   return null;
@@ -12146,7 +12312,7 @@ function profPdfZeile() {
   if (profPdf.laeuft) return `<div class="prof-pdf"><span id="profPdfStand">${esc(profPdf.laeuft)}</span></div>`;
   const zu = '<button type="button" class="prof-pdf-zu" data-pdf="zu" aria-label="Schließen">×</button>';
   if (profPdf.fertig) {
-    return '<div class="prof-pdf"><span>PDF fertig</span><button type="button" data-pdf="teilen">Teilen</button>' +
+    return '<div class="prof-pdf"><span>PDF fertig</span><button type="button" data-pdf="ansehen">Ansehen</button><button type="button" data-pdf="teilen">Teilen</button>' +
       `<button type="button" data-pdf="speichern">Speichern</button>${zu}</div>`;
   }
   const anzahl = Math.round(2 * PDF_SERIE.halb / PDF_SERIE.schritt) + 1;
@@ -12166,6 +12332,7 @@ function profPdfTipp(was) {
   const f = profPdf && profPdf.fertig;
   if (!f) return;
   if (was === 'speichern') { pdfSpeichern(f); profPdf = null; profLeiste(); return; }
+  if (was === 'ansehen') { pdfAnsehen(f); return; }
   navigator.share({ files: [f], title: profPdf.titel }).then(() => { profPdf = null; profLeiste(); }).catch(() => {});
 }
 
@@ -12257,7 +12424,7 @@ function mappeLeiste() {
     `id="${id}" aria-pressed="${an}">${text}</button>`;
   const striche = GP_BREITEN.map((_, i) => `<i style="--p:${(i / (GP_BREITEN.length - 1)).toFixed(4)}"></i>`).join('');
   const stand = mappeStand ? `<p class="mappe-stand">${esc(mappeStand)}</p>`
-    : mappeFertig ? '<div class="prof-pdf"><span>PDF fertig</span><button type="button" data-mappe="teilen">Teilen</button>' +
+    : mappeFertig ? '<div class="prof-pdf"><span>PDF fertig</span><button type="button" data-mappe="ansehen">Ansehen</button><button type="button" data-mappe="teilen">Teilen</button>' +
       '<button type="button" data-mappe="speichern">Speichern</button></div>' : '';
   const fehlt = mappeFehlt.length
     ? `<p class="bb-note">Ohne Seite: ${mappeFehlt.map(esc).join(' · ')}</p>` : '';
@@ -12304,6 +12471,7 @@ function mappeLeiste() {
     const f = mappeFertig;
     if (!f) return;
     if (k.dataset.mappe === 'speichern') { pdfSpeichern(f.fertig); mappeFertig = null; mappeLeiste(); return; }
+    if (k.dataset.mappe === 'ansehen') { pdfAnsehen(f.fertig); return; }
     navigator.share({ files: [f.fertig], title: f.titel }).then(() => { mappeFertig = null; mappeLeiste(); }).catch(() => {});
   }));
   mappeZaehlen();

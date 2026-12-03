@@ -672,6 +672,8 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (`baumKlassen: []`), Rauschen startet aus. Land je Kachel nach `laender-grenzen.json` (`laserLandVon`) — NRW schickt für
   Kacheln außerhalb ein 404 **ohne** CORS-Kopf, der Browser sähe nur einen Netzfehler. Neues Land: Eintrag in
   `LASER_LAENDER`, Klassen nach der Produktbeschreibung prüfen, nicht raten.
+- **Kachelnähte** (v178, Mi 9T Pro, Pixeldichte 2,75): bei krummer Dichte ragt jede Kachel 0,5 px über (`_initTile`-Patch
+  in app.js) und bekommt `mix-blend-mode: normal` — mit Leaflets `plus-lighter` wurde der Überlapp zur hellen Linie.
 - **Brandenburg** (03.12.2026, v177): `LASER_LAENDER.bb`, je km eine ZIP der LGB (`als_33368-5808.zip`, CORS *, Range,
   Content-Length, dl-de/by-2-0), darin zuerst das LAZ deflate-gepackt (LAS 1.4, Format 6, 100–130 MB) — `lazStrom` in
   laser-werk.js entpackt im Strom (DecompressionStream, endet nach csz) beim Ansehen und beim Speichern. **UTM 33**: intern
@@ -681,6 +683,11 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   DB_REF/DHDN auch GK5 (geprüft gegen PROJ 0,4/0,6 mm). Klassen nicht veröffentlicht — ausgezählt (`KLASSEN_BB`): 0 erste
   Echos/Bewuchs, 1 niedrig, 2 Boden, 20 letzte Echos über Boden; keine Gebäudeklasse → keine Bäume, LoD2 nicht angeschlossen.
   Der LGB-Server ist langsam (0,2–1,5 MB/s gemessen); die Android-Nativ-Stufe greift bei ZIP nicht.
+- **Baden-Württemberg als Ersatz** (03.12.2026, so gewünscht): `LASER_LAENDER.bw.ersatz` = [DGM-Art, DOM-Art];
+  `laserLaden` zweigt zu `laserErsatzLaden` ab, `laserErsatzDaten` erzeugt die Wolke ohne Worker aus `hoehenWerte`
+  (Abstand ≥ 0,5 m, höchstens `LASER_MAX_PUNKTE`, Boden 2 + Oberfläche 20 wo DOM > DGM + 1 m, Normalen aus der
+  Rasterneigung, Bodenraster `gitter` direkt aus dem DGM). Kein Export, kein Speichern (laserErsatzKachel,
+  Größe −3). `laserGebaeude` rechnet für BW mit 1-km-Kacheln (war 2 km wie Bayern — nie benutzt, lieferte 0).
 - **Kataster als Linien** (03.12.2026, NRW + Brandenburg, `LASER_FLURSTUECKE` → `info.flurstuecke`): ALKIS vereinfacht —
   NRW-WFS (GML), Brandenburg OGC API (GeoJSON) —, jede Grenze einmal per `aufBoden` auf den Laserboden, Nummern
   (`katNamenSetzen`, nur nah, nach den Straßennamen). „Verdecken“ (langer Druck auf Kataster, gemerkt als `katVerdeckt`)
@@ -914,7 +921,9 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   Am Handy bleibt das Luftbild fürs Gelände auf 1536 px verkleinert. Am Xiaomi am 01.12.2026 geprüft: `EXT_color_buffer_float` da (Mali-G925), 86 Bilder/s im Regen, Bedienung mit dem Finger
   (Start, Klappen, Pause, Von vorn, Überhöhung beim Rollen, Beenden) in Ordnung; iPhone offen. Auf 586_5491 „Tiefste Stelle“ 425 cm (wie
   die 3,46 m auf 614_5478 ungeklärt). Höhenraster aus den Bodenpunkten (0,5 m, höchstens 500 Zellen je Seite), Lücken gefüllt, einmal
-  geglättet. Gebäude als Hindernis aus den **LoD2-Grundrissen** (Dachringe gerastert, bis zum First) — so vom
+  geglättet. **Kreis/Polygon** (v178, Nutzer bemerkte Quadrat-Gelände um den Kreis): `regenAnlegen({ umriss })`
+  setzt die Maske (`bereichSetzen`, Ecken als `{x, y}`!); außerhalb kein Regen, Wasser dort wird null (= abgeflossen),
+  Gelände wird außerhalb nicht gezeichnet (vorher regnete es aufs ganze Quadrat aus aufgefülltem Gelände). Gebäude als Hindernis aus den **LoD2-Grundrissen** (Dachringe gerastert, bis zum First) — so vom
   Nutzer gewünscht: Die Dachpunkte (Klasse 6) haben Lücken, durch die Wasser ins Haus lief; sie sind nur der
   Rückfall ohne LoD2. Schalter „Als Hindernis | Weglassen“ baut das Raster neu (`lod2Holen` holt das LoD2 einmal
   für Auflage und Regen). „Zeigen: Geländemodell“ zeigt genau dieses Raster als graue Schummerung in der Szene der
