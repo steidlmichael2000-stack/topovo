@@ -8961,6 +8961,21 @@ const LASER_LAENDER = {
     boden: [2],
     baumKlassen: [],
     luftbild: true, kataster: false, gebaeude: true
+  },
+  /* Sachsen (03.12.2026, so gewünscht): Die Laserpunkte hat der GeoSN 2026 aus dem Produktdownload genommen;
+   * DGM1 und DOM1 gibt es weiter (GeoCloud, 2 × 2 km, UTM 33, über den Worker). Ersatzwolke wie in BW, in
+   * UTM 33 wie Brandenburg. Kein LoD2 und kein Kataster angeschlossen. */
+  sn: {
+    rahmen: { s: 50.17, n: 51.69, w: 11.87, o: 15.04 },
+    ersatz: ['dgm1-sn', 'dom1-sn'],
+    quelle: 'GeoSN (2026), dl-de/by-2-0 — aus DGM1 und DOM1 erzeugt, keine Laserpunkte',
+    quelleKurz: '© GeoSN (dl-de/by-2-0), aus DGM1/DOM1',
+    lazName: 'des GeoSN',
+    datenName: 'Gelände- und Oberflächenmodell',
+    klassen: 'bw',
+    boden: [2],
+    baumKlassen: [],
+    luftbild: true, kataster: false, gebaeude: false
   }
 };
 /* UTM-Zone je Land. Brandenburg rechnet in UTM 33 — mit UTM 32 lägen Strecken dort bis 0,3 % zu lang.
@@ -8968,7 +8983,7 @@ const LASER_LAENDER = {
  * 368 000): Kachelnamen (`33368_5808`) kommen so nie mit UTM-32-Kacheln in NRW durcheinander, die
  * ganze Kachelrechnung (÷ 1000) bleibt, und lzZurueck erkennt die Zone allein an der Größe der Zahl.
  * Hinaus (Luftbild, Kataster, Export) geht der Rechtswert ohne Ziffer mit EPSG:25833. */
-const LASER_ZONE = { by: 32, nw: 32, bb: 33, bw: 32 };
+const LASER_ZONE = { by: 32, nw: 32, bb: 33, bw: 32, sn: 33 };
 let laserZone = 32;
 const zoneVersatz = z => z === 32 ? 0 : z * 1e6;
 const lzHinIn = (z, lat, lon) => z === 32 ? utm32Hin(lat, lon) : tmHin(lat, lon, ELL_GRS80, 6 * z - 183, 0.9996, z * 1e6 + 5e5);
@@ -9830,7 +9845,7 @@ function laserTipp(latlng) {
   if (laserUmrissArt()) { laserEckeTipp(L.latLng(latlng)); return; }
   const land = laserLandBei(lat, lng);
   if (!land) {
-    laserFehler = 'Laserpunkte gibt es offen nur in Bayern, NRW und Brandenburg, in Baden-Württemberg einen Ersatz aus DGM und DOM.';
+    laserFehler = 'Laserpunkte gibt es offen nur in Bayern, NRW und Brandenburg, in Baden-Württemberg und Sachsen einen Ersatz aus DGM und DOM.';
     laserLeiste();
     return;
   }
@@ -10095,7 +10110,8 @@ async function laserLaden(auswahl = null) {
  * LASER_MAX_PUNKTE herauskommen (≥ 0,5 m; das DGM hat 1 m). Normalen aus der Neigung des jeweiligen Rasters,
  * das Bodenraster (Darstellung „Gelände“, Regen) direkt aus dem DGM. Gibt dieselbe Form wie laser-werk.js. */
 const ERSATZ_UEBER = 1;
-async function laserErsatzDaten([dgmArt, domArt], { e0, n0, e1, n1 }, umriss) {
+/** versatz: Zonenziffer vor dem Rechtswert (UTM 33, zoneVersatz) — die Höhenarten bekommen ihn ohne. */
+async function laserErsatzDaten([dgmArt, domArt], { e0, n0, e1, n1 }, umriss, versatz = 0) {
   const seite = e1 - e0, ce = (e0 + e1) / 2, cn = (n0 + n1) / 2, h = seite / 2;
   const abstand = Math.max(0.5, seite / Math.sqrt(LASER_MAX_PUNKTE / 1.5)), k = Math.ceil(seite / abstand), N = k * k;
   const drin = [], ost = [], nord = [];
@@ -10104,7 +10120,7 @@ async function laserErsatzDaten([dgmArt, domArt], { e0, n0, e1, n1 }, umriss) {
     if (umriss && !laserImUmriss(umriss, e, n)) continue;
     drin.push(r * k + c); ost.push(e); nord.push(n);
   }
-  const O = Float64Array.from(ost), Nd = Float64Array.from(nord);
+  const O = Float64Array.from(ost, e => e - versatz), Nd = Float64Array.from(nord);
   /* Das DOM mit dem nächsten Rasterwert, nicht bilinear: bilinear zog zwischen Dach- und Bodenzelle eine schräge
    * Fläche wie ein über die Kante gespanntes Tuch (03.12.2026 bemerkt). So enden Dächer an der Traufe, und an der
    * Wand bleibt eine Lücke wie bei echten Laserpunkten. Das DGM bleibt bilinear (Gelände ist stetig). */
@@ -10166,7 +10182,7 @@ async function laserErsatzLaden(landKey, land, namen, auswahl) {
   if (ansichtOffen) laserSchliessen.hinweis(laserStand(laserLaedt).text);
   let daten;
   try {
-    daten = await laserErsatzDaten(land.ersatz, bereich, umriss);
+    daten = await laserErsatzDaten(land.ersatz, bereich, umriss, zoneVersatz(LASER_ZONE[landKey] || 32));
   } catch (err) {
     console.warn(err);
     laserLaedt = null;
@@ -10618,6 +10634,8 @@ function laserLeiste() {
   const zuViele = ks.length > LASER_KACHELN_MAX || laserZuWeit(ks.filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k)));
   // Speichern: was noch nicht auf dem Gerät liegt und es geben kann
   const zuSpeichern = ks.filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0 && !laserErsatzKachel(k));
+  // Ersatzwolke (BW, Sachsen): nichts zum Speichern — der Knopf stand sonst als „Gespeichert“ da (03.12.2026)
+  const ersatz = ks.length > 0 && ks.every(laserErsatzKachel);
   const aus = L_ ? ' disabled' : '';
   const inhalt = `
     <div class="seg seg-drei seg-ik-oben" role="group" aria-label="Auswahl">${LASER_ARTEN.map(([art, name]) =>
@@ -10637,8 +10655,8 @@ function laserLeiste() {
     ${!L_ && !laserFehler ? `<p class="bb-note plain">${esc(laserHinweis())}</p>` : ''}
     <div class="bb-actions">${L_ ? '<button type="button" id="laserAbbrechenBtn">Abbrechen</button>'
       : `<button type="button" id="laserLadenBtn" class="maps" data-ik="wuerfel"${keine || zuViele ? ' disabled' : ''}>In 3D ansehen</button>
-        <button type="button" id="laserSpeichernBtn" data-ik="laden"${!wahl || keine || !zuSpeichern.length || laserSpeichert || laserGeraetFehler ? ' disabled' : ''}>${
-          wahl && !keine && !zuSpeichern.length ? 'Gespeichert' : 'Offline speichern'}</button>`}</div>
+        ${ersatz ? '' : `<button type="button" id="laserSpeichernBtn" data-ik="laden"${!wahl || keine || !zuSpeichern.length || laserSpeichert || laserGeraetFehler ? ' disabled' : ''}>${
+          wahl && !keine && !zuSpeichern.length ? 'Gespeichert' : 'Offline speichern'}</button>`}`}</div>
     ${laserSpeicherTeil()}
     ${laserGeraetTeil()}`;
   b.innerHTML = `

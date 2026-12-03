@@ -72,7 +72,14 @@ const HOEHEN_ARTEN = {
   'dgm1-cz': { aufloesung: 1, pixel: 1000, ganz: true, land: 'cz', offen: true, nurGanz: true,
     adresse: async (e, n) => `${CZ_DMR5G}/exportImage?bbox=${e * 1000},${n * 1000},${e * 1000 + 1000},${n * 1000 + 1000}` +
       '&bboxSR=25832&imageSR=25832&size=1000,1000&format=tiff&pixelType=F32&interpolation=RSP_BilinearInterpolation&noData=-9999&f=image' },
-  'dom1-bw': { aufloesung: 1, pixel: 1000, ganz: true, land: 'bw', lgl: 'dom1' }
+  'dom1-bw': { aufloesung: 1, pixel: 1000, ganz: true, land: 'bw', lgl: 'dom1' },
+  /* Sachsen (03.12.2026, GeoSN, dl-de/by-2-0): DGM1 und DOM1 je 2 × 2 km als ZIP in der GeoCloud
+   * (ohne CORS, über den Worker), darin GeoTIFF 2000², Float32, LZW, Ecke auf dem Kilometer, NoData
+   * −9999, gemessen 13–15 MB je Archiv. Lage in **UTM 33** (zone): Ost/Nord kommen ohne Zonenziffer
+   * herein, die Kachelnummer zählt in 2 km (pixel 2000). Bisher nur für die Ersatzwolke im Laserviewer;
+   * im Profil hängen sie nicht in der weiter-Kette, die rechnet in UTM 32. */
+  'dgm1-sn': { aufloesung: 1, pixel: 2000, ganz: true, land: 'sn', zone: 33, zip: 'dgm1' },
+  'dom1-sn': { aufloesung: 1, pixel: 2000, ganz: true, land: 'sn', zone: 33, zip: 'dom1' }
 };
 
 /* Baden-Württemberg: Landesamt für Geoinformation und Landentwicklung (LGL),
@@ -195,7 +202,7 @@ const TIFF_GROESSE = { 1: 1, 2: 1, 3: 2, 4: 4, 12: 8 };
  *  636_5528 beginnt es bei Byte 8, bei 778_5292 erst kurz vor dem Dateiende.
  *  Gelesen wird deshalb aus den Stücken, die schon da sind, und nur, was
  *  fehlt, wird nachgeholt. */
-async function tiffKopf(lies, anfang) {
+async function tiffKopf(lies, anfang, soll = 25832) {
   const stuecke = [{ von: 0, b: anfang || await lies(0, 16384) }];
   const bei = async (von, laenge) => {
     let s = stuecke.find(x => von >= x.von && von + laenge <= x.von + x.b.byteLength);
@@ -289,7 +296,7 @@ async function tiffKopf(lies, anfang) {
     return undefined;
   };
   const epsg = schluessel(3072);
-  if (epsg !== undefined && epsg !== 25832) throw new Error(`Höhendaten: EPSG:${epsg} statt 25832`);
+  if (epsg !== undefined && epsg !== soll) throw new Error(`Höhendaten: EPSG:${epsg} statt ${soll}`);
   k.versatz = schluessel(1025) === 2 ? 0 : 0.5;
 
   const nodata = await lesen(42113);
@@ -494,6 +501,21 @@ async function lglDatei(produkt, e, n) {
   return { daten, stand };
 }
 
+/** Sachsen: das GeoTIFF einer 2-km-Kachel (e, n in 2-km-Schritten) samt Aktualität aus der CSV
+ *  daneben (gleicher Aufbau wie beim LGL); null, wo es keine gibt. */
+async function snDatei(produkt, e, n) {
+  const ke = 2 * e, kn = 2 * n;
+  const url = HOEHEN.direkt
+    ? `https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/${produkt === 'dgm1' ? 'JCcXyifaNdLDnxZ' : 'S6wwnFwX7882sZm'}/${produkt}_33${ke}_${kn}_2_sn_tiff.zip`
+    : `${HOEHEN.proxy}/sn/${produkt}/${ke}_${kn}.zip`;
+  const liste = await zipVerzeichnis(url);
+  if (!liste) return null;
+  const eintrag = liste.find(x => /\.tiff?$/i.test(x.name)), csv = liste.find(x => /\.csv$/i.test(x.name));
+  if (!eintrag) return null;
+  const [daten, stand] = await Promise.all([zipEintrag(url, eintrag), csv ? zipEintrag(url, csv).then(lglStand, () => '') : '']);
+  return { daten, stand };
+}
+
 /** „Aktualitaet" aus der Kachel-CSV des LGL (Semikolon, Kopfzeile). */
 function lglStand(bytes) {
   const [kopf, zeile] = new TextDecoder().decode(bytes).split(/\r?\n/);
@@ -678,7 +700,7 @@ function hoehenKachel(art, e, n, teil = false) {
   const def = HOEHEN_ARTEN[art];
   const voll = `${art}/${e}_${n}`;
   // Aus einem gepackten Archiv geht kein Stück, nur die ganze Datei
-  if (def.lgl || def.nurGanz || (teil && hoehenKacheln.has(voll))) teil = false;
+  if (def.lgl || def.zip || def.nurGanz || (teil && hoehenKacheln.has(voll))) teil = false;
   const schluessel = teil ? `${art}-teil/${e}_${n}` : voll;
   if (hoehenFehlen.has(voll)) return Promise.resolve(null);
   const bekannt = hoehenKacheln.get(schluessel);
@@ -705,11 +727,12 @@ function hoehenKachel(art, e, n, teil = false) {
       lies = async (von, laenge) => imVorrat.subarray(von, Math.min(von + laenge, imVorrat.byteLength));
     } else if (def.ganz && !teil) {
       // DOM1 aus BW: das GeoTIFF aus dem Archiv, sonst die Datei der BVV
-      const adresse = def.lgl ? null : await hoehenAdresse(art, e, n);
-      const geholt = def.lgl ? await lglDatei(def.lgl, e, n) : adresse && await hoehenHolen(adresse);
+      const adresse = def.lgl || def.zip ? null : await hoehenAdresse(art, e, n);
+      const geholt = def.lgl ? await lglDatei(def.lgl, e, n) : def.zip ? await snDatei(def.zip, e, n)
+        : adresse && await hoehenHolen(adresse);
       if (!geholt) { hoehenFehlen.add(voll); return null; }   // keine Kachel: außerhalb des Landes
-      const datei = def.lgl ? geholt.daten : geholt;
-      if (def.lgl) stand = geholt.stand;
+      const datei = def.lgl || def.zip ? geholt.daten : geholt;
+      if (def.lgl || def.zip) stand = geholt.stand;
       vorratSchreiben(voll, datei, stand);   // im Hintergrund
       lies = async (von, laenge) => datei.subarray(von, Math.min(von + laenge, datei.byteLength));
     } else {
@@ -722,7 +745,7 @@ function hoehenKachel(art, e, n, teil = false) {
         return b;
       };
     }
-    const kopf = await tiffKopf(lies, anfang);
+    const kopf = await tiffKopf(lies, anfang, 25800 + (def.zone || 32));
 
     /* Wo liegt die Kachel im durchgehenden Pixelraster? Spalte C und Zeile R
      * (von Süden gezählt) haben ihre Mitte bei ((C + v)·Auflösung, (R + v)·Auflösung). */
@@ -851,7 +874,8 @@ async function hoehenWerte(art, ost, nord, verfahren = 'bilinear', { teil = fals
   let offen = Array.from({ length: ost.length }, (_, i) => i);
   for (let a = art; a && offen.length; a = HOEHEN_ARTEN[a].weiter) {
     const land = HOEHEN_ARTEN[a].land;
-    const drin = offen.filter(i => inLandRahmen(land, ...utm32Zurueck(ost[i], nord[i])));
+    // Arten in einer anderen Zone (Sachsen) prüft nur der Server: außerhalb gibt es die Kachel nicht
+    const drin = HOEHEN_ARTEN[a].zone ? offen.slice() : offen.filter(i => inLandRahmen(land, ...utm32Zurueck(ost[i], nord[i])));
     if (!drin.length) continue;
     const w = await hoehenWerteArt(a, Float64Array.from(drin, i => ost[i]), Float64Array.from(drin, i => nord[i]), verfahren, teil, staende);
     let treffer = false;
@@ -873,10 +897,11 @@ async function hoehenWerteArt(art, ost, nord, verfahren, teil, staende = null) {
   if (!def.schema) {
     const versucht = new Set();
     for (let i = 0; i < anzahl && !def.schema && versucht.size < 8; i++) {
-      const s = `${Math.floor(ost[i] / 1000)}_${Math.floor(nord[i] / 1000)}`;
+      const km = npx * res;      // Kantenlänge einer Kachel (Sachsen 2 km)
+      const s = `${Math.floor(ost[i] / km)}_${Math.floor(nord[i] / km)}`;
       if (versucht.has(s)) continue;
       versucht.add(s);
-      await hoehenKachel(art, Math.floor(ost[i] / 1000), Math.floor(nord[i] / 1000), teil);
+      await hoehenKachel(art, Math.floor(ost[i] / km), Math.floor(nord[i] / km), teil);
     }
     if (!def.schema) return aus;
   }

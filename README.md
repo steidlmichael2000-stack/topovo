@@ -1782,7 +1782,8 @@ zeitlich interpoliert bzw. umgerechnet. Wetterwerte: [Open-Meteo.com](https://op
 DOP20, Geländerelief, Parzellarkarte und die Höhen in Profil und Höhenangabe (DGM1, DOM20): Bayerische
 Vermessungsverwaltung – [www.geodaten.bayern.de](https://www.geodaten.bayern.de/) (CC BY 4.0); das
 Profil ist daraus berechnet. DOP20, DGM1, DOM1, LoD2 und Landesgrenze in Baden-Württemberg: LGL-BW (2026), Datenlizenz Deutschland –
-Namensnennung – Version 2.0, [www.lgl-bw.de](https://www.lgl-bw.de/), bearbeitet.
+Namensnennung – Version 2.0, [www.lgl-bw.de](https://www.lgl-bw.de/), bearbeitet. DGM1 und DOM1 in Sachsen (3D-Ansicht,
+daraus erzeugt, keine Laserpunkte): GeoSN, Datenlizenz Deutschland – Namensnennung – Version 2.0.
 Unter `vendor/` liegen [Leaflet](https://leafletjs.com/) (BSD-2-Clause),
 [leaflet-rotate](https://github.com/Raruto/leaflet-rotate) (GPL-3.0) und
 [MapLibre GL JS](https://maplibre.org/) 6.10.0 (BSD-3-Clause, `vendor/maplibre/`) bei, damit die

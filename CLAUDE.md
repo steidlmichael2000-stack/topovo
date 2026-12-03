@@ -688,6 +688,13 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (Abstand ≥ 0,5 m, höchstens `LASER_MAX_PUNKTE`, Boden 2 + Oberfläche 20 wo DOM > DGM + 1 m, Normalen aus der
   Rasterneigung, Bodenraster `gitter` direkt aus dem DGM). Kein Export, kein Speichern (laserErsatzKachel,
   Größe −3). `laserGebaeude` rechnet für BW mit 1-km-Kacheln (war 2 km wie Bayern — nie benutzt, lieferte 0).
+- **Sachsen als Ersatz** (03.12.2026, so gewünscht; Laserpunkte hat der GeoSN 2026 zurückgezogen): `LASER_LAENDER.sn`,
+  Zone 33 wie BB, Höhenarten `dgm1-sn`/`dom1-sn` in hoehen.js — ZIP je 2 × 2 km aus der GeoCloud über den Worker
+  (`/sn/dgm1|dom1/410_5656.zip`, gerade km), darin GeoTIFF 2000² Float32 LZW EPSG:25833, 13–15 MB je Archiv,
+  Verzeichnis und Eintrag in Range-Stücken wie beim LGL (`snDatei`). `pixel: 2000`, `zone: 33` (kein Rahmenfilter,
+  `tiffKopf` prüft EPSG:25833), Kachelnummer in 2-km-Schritten. `laserErsatzDaten` zieht die Zonenziffer ab. Kein LoD2,
+  kein Kataster. Bei der Ersatzwolke fehlt der Knopf „Offline speichern“ (stand vorher als „Gespeichert“ da).
+  Lokal testen: CSP lässt nur 'self' — Testserver, der App und Worker unter einer Herkunft ausliefert (`/hoehen/…`).
 - **Kataster als Linien** (03.12.2026, NRW + Brandenburg, `LASER_FLURSTUECKE` → `info.flurstuecke`): ALKIS vereinfacht —
   NRW-WFS (GML), Brandenburg OGC API (GeoJSON) —, jede Grenze einmal per `aufBoden` auf den Laserboden, Nummern
   (`katNamenSetzen`, nur nah, nach den Straßennamen). „Verdecken“ (langer Druck auf Kataster, gemerkt als `katVerdeckt`)

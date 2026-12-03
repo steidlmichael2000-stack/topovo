@@ -30,6 +30,12 @@
  *   GET /bw/dom1/513_5402.zip    →  …lgl-bw.de/data/dom1/dom1_32_513_5402_2_bw.zip
  *   GET /bw/lod2/513_5402.zip    →  …lgl-bw.de/data/lod2/LoD2_32_513_5402_2_bw.zip
  *   GET /laser/614_5478.laz      →  geodaten.bayern.de/odd_data/laser/614_5478.laz
+ *   GET /sn/dgm1/410_5656.zip    →  geocloud.landesvermessung.sachsen.de/…/dgm1_33410_5656_2_sn_tiff.zip
+ *   GET /sn/dom1/410_5656.zip    →  geocloud.landesvermessung.sachsen.de/…/dom1_33410_5656_2_sn_tiff.zip
+ *
+ * Seit 03.12.2026 auch Sachsen (GeoSN, dl-de/by-2-0): DGM1 und DOM1 als ZIP zu 2 × 2 km (UTM 33,
+ * Südwestecke in km, gerade Zahlen), darin ein GeoTIFF 2000², Float32, LZW. Die GeoCloud schickt kein
+ * CORS, kann aber Bytebereiche — wie beim LGL holt die App Verzeichnis und Eintrag in Stücken.
  *
  * Seit November 2026 auch die Laserpunkte der BVV (LAZ, 1 × 1 km, CC BY 4.0,
  * 58 MB bis 1 GB je Kachel) für die 3D-Ansicht. Ebenfalls ohne CORS.
@@ -56,6 +62,7 @@
 const QUELLE = 'https://download1.bayernwolke.de/a';
 const LGL = 'https://opengeodata.lgl-bw.de/data';
 const LASER = 'https://geodaten.bayern.de/odd_data/laser';
+const GEOSN = 'https://geocloud.landesvermessung.sachsen.de/public.php/dav/files';
 const ZIELE = {
   dgm1: (e, n) => `${QUELLE}/dgm/dgm1/${e}_${n}.tif`,
   dom20: (e, n) => `${QUELLE}/dom20/DOM/32${e}_${n}_20_DOM.tif`,
@@ -63,9 +70,12 @@ const ZIELE = {
   'bw-dgm1': (e, n) => `${LGL}/dgm/dgm1_32_${e}_${n}_2_bw.zip`,
   'bw-dom1': (e, n) => `${LGL}/dom1/dom1_32_${e}_${n}_2_bw.zip`,
   'bw-lod2': (e, n) => `${LGL}/lod2/LoD2_32_${e}_${n}_2_bw.zip`,
-  laser: (e, n) => `${LASER}/${e}_${n}.laz`
+  laser: (e, n) => `${LASER}/${e}_${n}.laz`,
+  // Freigaben aus der Produktdownload-App des GeoSN (geoportal.sachsen.de, app.json)
+  'sn-dgm1': (e, n) => `${GEOSN}/JCcXyifaNdLDnxZ/dgm1_33${e}_${n}_2_sn_tiff.zip`,
+  'sn-dom1': (e, n) => `${GEOSN}/S6wwnFwX7882sZm/dom1_33${e}_${n}_2_sn_tiff.zip`
 };
-const PFAD = /^\/(?:(dgm1|dom20)\/(\d{3})_(\d{4})\.tif|(lod2)\/(\d{3})_(\d{4})\.gml|bw\/(dgm1|dom1|lod2)\/(\d{3})_(\d{4})\.zip|(laser)\/(\d{3})_(\d{4})\.laz)$/;
+const PFAD = /^\/(?:(dgm1|dom20)\/(\d{3})_(\d{4})\.tif|(lod2)\/(\d{3})_(\d{4})\.gml|bw\/(dgm1|dom1|lod2)\/(\d{3})_(\d{4})\.zip|(laser)\/(\d{3})_(\d{4})\.laz|sn\/(dgm1|dom1)\/(\d{3})_(\d{4})\.zip)$/;
 const BEREICH = /^bytes=(\d+-\d*|-\d+)$/;
 
 const HERKUNFT = ['https://steidlmichael2000-stack.github.io'];
@@ -192,7 +202,7 @@ export default {
     if (!t) return new Response('Unbekannter Pfad', { status: 404, headers: cors });
     // [Pfad, Art, Ost, Nord]
     const treffer = t[1] ? t : t[4] ? [t[0], t[4], t[5], t[6]] : t[10] ? [t[0], t[10], t[11], t[12]]
-      : [t[0], `bw-${t[7]}`, t[8], t[9]];
+      : t[13] ? [t[0], `sn-${t[13]}`, t[14], t[15]] : [t[0], `bw-${t[7]}`, t[8], t[9]];
     const lod2 = treffer[1] === 'lod2';
 
     /* Nur GET zählt: Die App fragt vor dem Laden mit HEAD nach der Größe */
