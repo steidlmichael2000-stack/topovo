@@ -692,8 +692,11 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   Zone 33 wie BB, Höhenarten `dgm1-sn`/`dom1-sn` in hoehen.js — ZIP je 2 × 2 km aus der GeoCloud über den Worker
   (`/sn/dgm1|dom1/410_5656.zip`, gerade km), darin GeoTIFF 2000² Float32 LZW EPSG:25833, 13–15 MB je Archiv,
   Verzeichnis und Eintrag in Range-Stücken wie beim LGL (`snDatei`). `pixel: 2000`, `zone: 33` (kein Rahmenfilter,
-  `tiffKopf` prüft EPSG:25833), Kachelnummer in 2-km-Schritten. `laserErsatzDaten` zieht die Zonenziffer ab. Kein LoD2,
-  kein Kataster. Bei der Ersatzwolke fehlt der Knopf „Offline speichern“ (stand vorher als „Gespeichert“ da).
+  `tiffKopf` prüft EPSG:25833), Kachelnummer in 2-km-Schritten. `laserErsatzDaten` zieht die Zonenziffer ab. Kein
+  Kataster. **LoD2 Sachsen** (v180): Worker `/sn/lod2/…`, `gebaeudeKachel(e, n, 'sn')` liest das CityGML (70 MB entpackt
+  in Dresden) im Strom (`zipEintrag(…, true)`); kein HoeheGrund/keine Adressen. `laserGebaeude` rechnet für Zone 33 die
+  Zonenziffer ab und auf Kopien wieder drauf. Meldung „keine Bodenpunkte“ unter Achsen/Straßen/Flurstücken nur noch, wenn
+  die Linie wirklich durch den Ausschnitt läuft (`aufBodenDrin`) — vorher reichte, dass ihr Rechteck ihn streifte. Bei der Ersatzwolke fehlt der Knopf „Offline speichern“ (stand vorher als „Gespeichert“ da).
   Lokal testen: CSP lässt nur 'self' — Testserver, der App und Worker unter einer Herkunft ausliefert (`/hoehen/…`).
 - **Kataster als Linien** (03.12.2026, NRW + Brandenburg, `LASER_FLURSTUECKE` → `info.flurstuecke`): ALKIS vereinfacht —
   NRW-WFS (GML), Brandenburg OGC API (GeoJSON) —, jede Grenze einmal per `aufBoden` auf den Laserboden, Nummern

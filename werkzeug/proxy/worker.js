@@ -32,6 +32,7 @@
  *   GET /laser/614_5478.laz      →  geodaten.bayern.de/odd_data/laser/614_5478.laz
  *   GET /sn/dgm1/410_5656.zip    →  geocloud.landesvermessung.sachsen.de/…/dgm1_33410_5656_2_sn_tiff.zip
  *   GET /sn/dom1/410_5656.zip    →  geocloud.landesvermessung.sachsen.de/…/dom1_33410_5656_2_sn_tiff.zip
+ *   GET /sn/lod2/410_5656.zip    →  geocloud.landesvermessung.sachsen.de/…/lod2_33410_5656_2_sn_citygml.zip
  *
  * Seit 03.12.2026 auch Sachsen (GeoSN, dl-de/by-2-0): DGM1 und DOM1 als ZIP zu 2 × 2 km (UTM 33,
  * Südwestecke in km, gerade Zahlen), darin ein GeoTIFF 2000², Float32, LZW. Die GeoCloud schickt kein
@@ -73,9 +74,10 @@ const ZIELE = {
   laser: (e, n) => `${LASER}/${e}_${n}.laz`,
   // Freigaben aus der Produktdownload-App des GeoSN (geoportal.sachsen.de, app.json)
   'sn-dgm1': (e, n) => `${GEOSN}/JCcXyifaNdLDnxZ/dgm1_33${e}_${n}_2_sn_tiff.zip`,
-  'sn-dom1': (e, n) => `${GEOSN}/S6wwnFwX7882sZm/dom1_33${e}_${n}_2_sn_tiff.zip`
+  'sn-dom1': (e, n) => `${GEOSN}/S6wwnFwX7882sZm/dom1_33${e}_${n}_2_sn_tiff.zip`,
+  'sn-lod2': (e, n) => `${GEOSN}/AyJqXpJAZJXomCb/lod2_33${e}_${n}_2_sn_citygml.zip`
 };
-const PFAD = /^\/(?:(dgm1|dom20)\/(\d{3})_(\d{4})\.tif|(lod2)\/(\d{3})_(\d{4})\.gml|bw\/(dgm1|dom1|lod2)\/(\d{3})_(\d{4})\.zip|(laser)\/(\d{3})_(\d{4})\.laz|sn\/(dgm1|dom1)\/(\d{3})_(\d{4})\.zip)$/;
+const PFAD = /^\/(?:(dgm1|dom20)\/(\d{3})_(\d{4})\.tif|(lod2)\/(\d{3})_(\d{4})\.gml|bw\/(dgm1|dom1|lod2)\/(\d{3})_(\d{4})\.zip|(laser)\/(\d{3})_(\d{4})\.laz|sn\/(dgm1|dom1|lod2)\/(\d{3})_(\d{4})\.zip)$/;
 const BEREICH = /^bytes=(\d+-\d*|-\d+)$/;
 
 const HERKUNFT = ['https://steidlmichael2000-stack.github.io'];

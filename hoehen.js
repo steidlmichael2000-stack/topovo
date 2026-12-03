@@ -457,7 +457,7 @@ const LGL_STUECK = 384 * 1024, LGL_PARALLEL = 8;
 
 /** Ein Eintrag, entpackt. Kopf und Daten in einem Bereich: Das Zusatzfeld im
  *  lokalen Kopf kann länger sein als im Verzeichnis, 1 kB Luft reicht dafür. */
-async function zipEintrag(url, e) {
+async function zipEintrag(url, e, strom = false) {
   const laenge = 30 + 1024 + e.gepackt;
   const roh = new Uint8Array(laenge);
   const stuecke = Array.from({ length: Math.ceil(laenge / LGL_STUECK) }, (_, i) => i * LGL_STUECK);
@@ -473,10 +473,12 @@ async function zipEintrag(url, e) {
   const start = 30 + dv.getUint16(26, true) + dv.getUint16(28, true);
   if (start + e.gepackt > ende) throw new Error('Höhendaten: ZIP-Eintrag abgeschnitten');
   const daten = roh.subarray(start, start + e.gepackt);
-  if (e.methode === 0) return daten;
+  // strom: entpackt als ReadableStream — für das LoD2 Sachsen (70 MB GML je Kachel nicht am Stück im Speicher)
+  if (e.methode === 0) return strom ? new Blob([daten]).stream() : daten;
   if (e.methode !== 8) throw new Error(`Höhendaten: ZIP-Methode ${e.methode} wird nicht gelesen`);
-  const strom = new Blob([daten]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-  const aus = new Uint8Array(await new Response(strom).arrayBuffer());
+  const entpackt = new Blob([daten]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  if (strom) return entpackt;
+  const aus = new Uint8Array(await new Response(entpackt).arrayBuffer());
   if (aus.byteLength !== e.roh) throw new Error('Höhendaten: ZIP-Eintrag unvollständig entpackt');
   return aus;
 }
@@ -503,11 +505,17 @@ async function lglDatei(produkt, e, n) {
 
 /** Sachsen: das GeoTIFF einer 2-km-Kachel (e, n in 2-km-Schritten) samt Aktualität aus der CSV
  *  daneben (gleicher Aufbau wie beim LGL); null, wo es keine gibt. */
+const SN_FREIGABE = { dgm1: ['JCcXyifaNdLDnxZ', 'tiff'], dom1: ['S6wwnFwX7882sZm', 'tiff'], lod2: ['AyJqXpJAZJXomCb', 'citygml'] };
+/** Adresse eines Archivs des GeoSN; ke, kn Südwestecke in km (gerade). */
+function snAdresse(produkt, ke, kn) {
+  const [freigabe, form] = SN_FREIGABE[produkt];
+  return HOEHEN.direkt
+    ? `https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/${freigabe}/${produkt}_33${ke}_${kn}_2_sn_${form}.zip`
+    : `${HOEHEN.proxy}/sn/${produkt}/${ke}_${kn}.zip`;
+}
 async function snDatei(produkt, e, n) {
   const ke = 2 * e, kn = 2 * n;
-  const url = HOEHEN.direkt
-    ? `https://geocloud.landesvermessung.sachsen.de/public.php/dav/files/${produkt === 'dgm1' ? 'JCcXyifaNdLDnxZ' : 'S6wwnFwX7882sZm'}/${produkt}_33${ke}_${kn}_2_sn_tiff.zip`
-    : `${HOEHEN.proxy}/sn/${produkt}/${ke}_${kn}.zip`;
+  const url = snAdresse(produkt, ke, kn);
   const liste = await zipVerzeichnis(url);
   if (!liste) return null;
   const eintrag = liste.find(x => /\.tiff?$/i.test(x.name)), csv = liste.find(x => /\.csv$/i.test(x.name));

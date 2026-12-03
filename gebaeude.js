@@ -150,7 +150,7 @@ async function gebStromLesen(antwort) {
  *  CityGML direkt von opengeodata.nrw.de (CORS *, dl-de/zero-2-0), gleicher AdV-Aufbau wie in Bayern. */
 const GEB_NW_URL = (e, n) => `https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/LoD2_32_${e}_${n}_1_NW.gml`;
 function gebaeudeKachel(e, n, land = 'by') {
-  const s = land === 'bw' || land === 'nw' ? `${land}/${e}_${n}` : `${e}_${n}`;
+  const s = land === 'bw' || land === 'nw' || land === 'sn' ? `${land}/${e}_${n}` : `${e}_${n}`;
   if (hoehenFehlen.has(`lod2/${s}`)) return Promise.resolve([]);
   const da = gebKacheln.get(s);
   if (da) { gebKacheln.delete(s); gebKacheln.set(s, da); return da; }
@@ -166,6 +166,14 @@ function gebaeudeKachel(e, n, land = 'by') {
       const datei = await lglDatei('lod2', e, n);
       if (!datei) { hoehenFehlen.add(`lod2/${s}`); return []; }
       liste = await gebStromLesen(new Response(datei.daten));
+    } else if (land === 'sn') {
+      /* Sachsen (03.12.2026, GeoSN, dl-de/by-2-0): 2 km, UTM 33 ohne Zonenziffer, CityGML im ZIP über den
+       * Worker — Dresden-Mitte 9 MB gepackt, 70 MB entpackt, darum im Strom gelesen. Kein HoeheGrund und
+       * keine Adressen; das Gelände kommt aus den Grundflächen (gz). */
+      const url = snAdresse('lod2', e, n), verz = await zipVerzeichnis(url);
+      const eintrag = verz && verz.find(x => /\.gml$/i.test(x.name));
+      if (!eintrag) { hoehenFehlen.add(`lod2/${s}`); return []; }
+      liste = await gebStromLesen(new Response(await zipEintrag(url, eintrag, true)));
     } else {
       const r = await fetch(land === 'nw' ? GEB_NW_URL(e, n) : gebAdresseUrl(e, n));
       if (r.status === 404) { hoehenFehlen.add(`lod2/${s}`); return []; }   // keine Kachel: außerhalb Bayerns

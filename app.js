@@ -8964,7 +8964,7 @@ const LASER_LAENDER = {
   },
   /* Sachsen (03.12.2026, so gewünscht): Die Laserpunkte hat der GeoSN 2026 aus dem Produktdownload genommen;
    * DGM1 und DOM1 gibt es weiter (GeoCloud, 2 × 2 km, UTM 33, über den Worker). Ersatzwolke wie in BW, in
-   * UTM 33 wie Brandenburg. Kein LoD2 und kein Kataster angeschlossen. */
+   * UTM 33 wie Brandenburg. LoD2 seit 03.12.2026 (gebaeude.js, land 'sn'), kein Kataster. */
   sn: {
     rahmen: { s: 50.17, n: 51.69, w: 11.87, o: 15.04 },
     ersatz: ['dgm1-sn', 'dom1-sn'],
@@ -8975,7 +8975,7 @@ const LASER_LAENDER = {
     klassen: 'bw',
     boden: [2],
     baumKlassen: [],
-    luftbild: true, kataster: false, gebaeude: false
+    luftbild: true, kataster: false, gebaeude: true
   }
 };
 /* UTM-Zone je Land. Brandenburg rechnet in UTM 33 — mit UTM 32 lägen Strecken dort bis 0,3 % zu lang.
@@ -9391,16 +9391,27 @@ async function laserKostra(e, n) {
 /** Gebäude aus dem LoD2 (gebaeude.js), deren Umring den Bereich berührt. */
 /* land 'by': 2-km-Kacheln der BVV, 'nw': 1-km-Kacheln von Geobasis NRW (gebaeudeKachel) */
 const laserGebaeude = (land = 'by') => async (e0, n0, e1, n1) => {
+  /* Sachsen in UTM 33: Die Ansicht rechnet mit Zonenziffer vor dem Rechtswert, das LoD2 ohne — ab- und
+   * wieder draufrechnen, auf Kopien (die Kacheln liegen im Zwischenspeicher) */
+  const v = zoneVersatz(LASER_ZONE[land] || 32);
+  if (v) {
+    const liste = await laserGebaeudeIn(land, e0 - v, n0, e1 - v, n1);
+    return liste.map(b => ({ ...b, bb: [b.bb[0] + v, b.bb[1], b.bb[2] + v, b.bb[3]],
+      d: b.d.map(r => ({ ...r, p: r.p.map((x, i) => i % 2 ? x : x + v) })) }));
+  }
+  return laserGebaeudeIn(land, e0, n0, e1, n1);
+};
+async function laserGebaeudeIn(land, e0, n0, e1, n1) {
   // Für den Export auch über mehrere Kacheln: jede Kachel dazwischen
-  // Bayern 2-km-Kacheln, NRW und BW 1 km (BW lief bis 03.12.2026 fälschlich mit 2 km — nie benutzt, bis zur BW-Ersatzwolke)
-  const km = land === 'by' ? LOD2_KACHEL / 1000 : 1, kacheln = new Set();
+  // Bayern und Sachsen 2-km-Kacheln, NRW und BW 1 km (BW lief bis 03.12.2026 fälschlich mit 2 km — nie benutzt, bis zur BW-Ersatzwolke)
+  const km = land === 'by' || land === 'sn' ? 2 : 1, kacheln = new Set();
   for (let e = Math.floor(e0 / 1000 / km); e <= Math.floor(e1 / 1000 / km); e++)
     for (let n = Math.floor(n0 / 1000 / km); n <= Math.floor(n1 / 1000 / km); n++) kacheln.add(`${e * km}_${n * km}`);
   const listen = await Promise.all([...kacheln].map(k => gebaeudeKachel(...k.split('_').map(Number), land)));
   const gesehen = new Set();
   return listen.flat().filter(b => b.bb[2] >= e0 && b.bb[0] <= e1 && b.bb[3] >= n0 && b.bb[1] <= n1
     && !gesehen.has(b.id) && gesehen.add(b.id));
-};
+}
 
 /** Rechteck in UTM32 → [Süd, West, Nord, Ost] in Grad, über alle vier Ecken. */
 function laserGrad(e0, n0, e1, n1) {
