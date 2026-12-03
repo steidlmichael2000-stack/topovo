@@ -2307,7 +2307,11 @@ const BVV_NATIV = { dop: 19, relief: 18 };
 const GL_BILDER = {
   // Alle Länder, je Kachel entschieden (dopKachel, Protokoll in glLaden); Quelle nach Ausschnitt
   dop: { url: 'land://dop/{z}/{x}/{y}', maxzoom: BVV_NATIV.dop, quelle: null },
-  relief: { url: 'land://relief/{z}/{x}/{y}', maxzoom: BVV_NATIV.relief, quelle: RELIEF_QUELLE }
+  relief: { url: 'land://relief/{z}/{x}/{y}', maxzoom: BVV_NATIV.relief, quelle: RELIEF_QUELLE },
+  /* Dunkel seit 03.12.2026 (so gewünscht, „Karte wie Vorschau“): die OSM-Karte umgekehrt und gedämpft statt des
+   * OpenFreeMap-Stils, der deutlich weniger zeigte. Ohne Straßen/Namen zeichnet Leaflet (baseDark, CSS-Filter
+   * .osm-dunkel), mit ihnen MapLibre (Rasterfarben in glStil, gleiche Wirkung). */
+  dark: { url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png', maxzoom: 19, quelle: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }
 };
 
 let gl = null;            // die MapLibre-Karte, sobald geladen
@@ -2326,7 +2330,7 @@ let glQuellenZuletzt = [];
 function glGebraucht() {
   if (glKaputt) return false;
   const b = prefs.base || 'osm';
-  return b === 'dark' || (!!GL_BILDER[b] && glVektorAn()) || hoehenGezeichnet();
+  return (!!GL_BILDER[b] && glVektorAn()) || hoehenGezeichnet();
 }
 
 /** Ist eine der Auflagen aus den OpenFreeMap-Kacheln an (Straßen, Ortsnamen, Gipfel)? */
@@ -2497,7 +2501,7 @@ function glDunkelErsetzt(ebene) {
  *  verblasst liegt Weiß darunter wie bei den übrigen Grundkarten. */
 function glStil() {
   const b = prefs.base || 'osm';
-  if (b === 'dark' || !GL_BILDER[b]) {
+  if (!GL_BILDER[b]) {
     if (!glVektorAn()) return OFM_DUNKEL;
     if (!glDunkelJson) { glDunkelHolen(); return OFM_DUNKEL; }   // bis dahin ohne unsere
     return {
@@ -2523,7 +2527,10 @@ function glStil() {
     layers: [
       { id: 'hintergrund', type: 'background', paint: { 'background-color': glDeckung < 1 ? '#ffffff' : grund } },
       { id: 'bild', type: 'raster', source: 'bild', paint: { 'raster-opacity': glDeckung, 'raster-fade-duration': 0,
-        'raster-saturation': b === 'dop' ? glSaettigung(dopFarbe()) : 0, 'raster-brightness-max': bildHell() } },
+        ...(b === 'dark'
+          // wie .osm-dunkel: umgekehrt (min > max), um 180° gedreht, entsättigt
+          ? { 'raster-brightness-min': 0.56, 'raster-brightness-max': 0, 'raster-hue-rotate': 180, 'raster-saturation': -0.4, 'raster-contrast': 0.12 }
+          : { 'raster-saturation': b === 'dop' ? glSaettigung(dopFarbe()) : 0, 'raster-brightness-max': bildHell() }) } },
       ...(hoehenGezeichnet() ? glHoehenEbenen() : []),
       ...(prefs.ort ? glGrenzen() : []),
       ...(prefs.str ? glStrassen() : []),
@@ -2552,7 +2559,7 @@ function glStilSetzen() {
 function glQuellenErneuern() {
   const b = prefs.base || 'osm';
   const ofm = glVektorAn() ? OFM_QUELLE : null;
-  const neu = !glAn ? [] : b === 'dark' ? [OFM_QUELLE]
+  const neu = !glAn ? [] : !GL_BILDER[b] ? [OFM_QUELLE]
     : [GL_BILDER[b].quelle, hoehenGezeichnet() ? DGM_QUELLE : null, ofm].filter(Boolean);
   if (neu.join('|') === glQuellenZuletzt.join('|')) return;
   for (const q of glQuellenZuletzt) map.attributionControl.removeAttribution(q);
@@ -2624,7 +2631,7 @@ function glStufeHysterese() {
  * Stil nur aufs Bild (glStil) — Straßen und Namen bleiben kräftig. */
 function glDeckungSetzen() {
   const flaeche = $('#glKarte');
-  const dunkel = (prefs.base || 'osm') === 'dark';
+  const dunkel = !GL_BILDER[prefs.base || 'osm'];      // nur ein fertiger Vektorstil (seit Dunkel ein Bild ist: keiner)
   if (flaeche) flaeche.style.background = dunkel && glDeckung < 1 ? '#ffffff' : '';
   if (gl) gl.getCanvas().style.opacity = String(dunkel ? glDeckung : 1);
   glStilSetzen();
@@ -2952,7 +2959,11 @@ function initMap() {
   ]);
 
   // Die Leaflet-Grundkarten. „dark" hat keine: die zeichnet immer MapLibre.
-  baseLayers = { osm: baseOsm, dop: baseDop, relief: baseRelief };
+  const baseDark = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 22, maxNativeZoom: 19, crossOrigin: 'anonymous', className: 'osm-dunkel',
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  });
+  baseLayers = { osm: baseOsm, dark: baseDark, dop: baseDop, relief: baseRelief };
   ormLayer = L.tileLayer('https://{s}.tiles.openrailwaymap.org/standard/{z}/{x}/{y}.png', {
     subdomains: 'abc', maxZoom: 22, maxNativeZoom: 19, opacity: 0.85, crossOrigin: 'anonymous',
     attribution: '<a href="https://www.openrailwaymap.org/">OpenRailwayMap</a>'
@@ -16751,8 +16762,17 @@ function schnellListeBinden() {
     // Zeile an die Stelle, über deren Mitte der Finger steht
     const gruppe = start.z.parentElement, andere = [...gruppe.querySelectorAll('.schnell-zeile')].filter(x => x !== start.z);
     const nach = andere.find(x => { const r = x.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
-    if (nach) { if (start.z.nextElementSibling !== nach) gruppe.insertBefore(start.z, nach); }
-    else if (gruppe.lastElementChild !== start.z) gruppe.appendChild(start.z);
+    const muss = nach ? start.z.nextElementSibling !== nach : gruppe.lastElementChild !== start.z;
+    if (!muss) return;
+    /* Gleiten statt Springen (03.12.2026, so gewünscht): alte Lage merken, umhängen, dann von der alten Lage
+     * aus an die neue animieren (FLIP) */
+    const vorher = new Map(andere.map(x => [x, x.getBoundingClientRect().top]));
+    if (nach) gruppe.insertBefore(start.z, nach); else gruppe.appendChild(start.z);
+    for (const [x, alt] of vorher) {
+      const d = alt - x.getBoundingClientRect().top;
+      if (!d) continue;
+      x.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
+    }
   });
   const ende = ev => {
     if (!start || ev.pointerId !== start.id) return;
