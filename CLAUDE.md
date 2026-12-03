@@ -672,6 +672,11 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (`baumKlassen: []`), Rauschen startet aus. Land je Kachel nach `laender-grenzen.json` (`laserLandVon`) — NRW schickt für
   Kacheln außerhalb ein 404 **ohne** CORS-Kopf, der Browser sähe nur einen Netzfehler. Neues Land: Eintrag in
   `LASER_LAENDER`, Klassen nach der Produktbeschreibung prüfen, nicht raten.
+- **Überlagerungen** (v182, 03.12.2026): Webcam-Tipp geht wie alle Marken an `tippZiel()` (Laser, Messen, Profil,
+  Route); Player schließt die Blase, Hintergrund 55 % + Unschärfe. `toast()` setzt sich unter Radar/Routenkopf.
+  `blasenRand()` für alle Sprechblasen (unten am Handy `--bh`, am Desktop `untenBelegt()`). Nordpfeil am Handy
+  bei offenem Radar unter der Leiste (`--radar-unten` per ResizeObserver), quer im Eck. Laserpunkte schließen das
+  Radar (`laserRadarVorher`) und öffnen es beim Beenden wieder.
 - **Kachelnähte** (v178, Mi 9T Pro, Pixeldichte 2,75): bei krummer Dichte ragt jede Kachel 0,5 px über (`_initTile`-Patch
   in app.js) und bekommt `mix-blend-mode: normal` — mit Leaflets `plus-lighter` wurde der Überlapp zur hellen Linie.
 - **Brandenburg** (03.12.2026, v177): `LASER_LAENDER.bb`, je km eine ZIP der LGB (`als_33368-5808.zip`, CORS *, Range,

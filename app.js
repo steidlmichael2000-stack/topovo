@@ -266,6 +266,17 @@ let toastTimer = null;
 function toast(msg) {
   const el = $('#toast');
   el.textContent = msg;
+  /* Unter das, was oben über der Karte steht (Regenradar, am Handy Start/Ziel der Route) — sonst deckte die
+   * Meldung die Uhrzeit des Radars zu (03.12.2026). Ohne beides bleibt die Lage aus style.css. */
+  let unten = 0;
+  for (const id of ['#radar', '#routeKopf']) {
+    const k = $(id);
+    if (k && !k.hidden && getComputedStyle(k).display !== 'none') {
+      const r = k.getBoundingClientRect();
+      if (r.height && r.top < window.innerHeight / 2 && r.left < window.innerWidth / 2 + 40 && r.right > window.innerWidth / 2 - 40) unten = Math.max(unten, r.bottom);
+    }
+  }
+  el.style.top = unten ? `${Math.round(unten + 10)}px` : '';
   el.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.remove('show'), 2800);
@@ -6830,7 +6841,7 @@ function kmlEbene(akte) {
       const wo = o.art === 'p' ? o.koord : [ev.latlng.lat, ev.latlng.lng];
       const blase = L.popup({
         className: 'kml-pop', maxWidth: 300,
-        autoPanPaddingTopLeft: L.point(14 + seitenBreite(), 86), autoPanPaddingBottomRight: L.point(14, 24)
+        ...blasenRand()
       }).setLatLng(wo).setContent(html).openOn(map);
 
       const el = blase.getElement();
@@ -7951,7 +7962,7 @@ function fpTipp(ev, pt) {
   zeilen.push(routeKnopf(pt.lat, pt.lon, 'Festpunkt'));
   const blase = L.popup({
     className: 'kml-pop', maxWidth: 300,
-    autoPanPaddingTopLeft: L.point(14 + seitenBreite(), 86), autoPanPaddingBottomRight: L.point(14, 24)
+    ...blasenRand()
   }).setLatLng([pt.lat, pt.lon]).setContent(zeilen.join('')).openOn(map);
   const knopf = blase.getElement() && blase.getElement().querySelector('[data-fpkm]');
   if (knopf) knopf.addEventListener('click', () => {
@@ -8127,7 +8138,7 @@ function merkPunkt(lat, lon) {
 
   const blase = L.popup({
     className: 'kml-pop', maxWidth: 340,
-    autoPanPaddingTopLeft: L.point(14 + seitenBreite(), 86), autoPanPaddingBottomRight: L.point(14, 24)
+    ...blasenRand()
   }).setLatLng(wo).setContent(
     `<b>Gesetzter Punkt</b>` +
     // UTM statt Grad: so, wie es Tachymeter und Koordinatenlisten führen (wie bei den Festpunkten).
@@ -9030,6 +9041,7 @@ const laserLandVon = k => {
   return Object.keys(LASER_LAENDER).find(l => passt(l) && punkte.some(([pe, pn]) => laserImLand(l, pe, pn))) || null;
 };
 let laserAn = false;
+let laserRadarVorher = false;    // war das Regenradar an, als die Laserpunkte begannen?
 let laserStelle = null;      // { e, n } — Mitte des Rahmens in UTM32
 let laserZiel = null;        // { e, n, text } — gesuchte Stelle, im Viewer hervorgehoben
 let laserSeite = 200;
@@ -9113,6 +9125,10 @@ function laserStart() {
   if (profModus) profEnde(false);
   if (messModus) messEnde();
   if (mappeOffen) { mappeOffen = false; mappeStand = ''; mappeFertig = null; }
+  /* Regenradar und Laserpunkte gehören nicht zusammen (03.12.2026, so gewünscht): Das Radar geht zu und
+   * kommt beim Beenden der Laserpunkte wieder, wenn es vorher an war */
+  laserRadarVorher = auflageGewaehlt('radar');
+  if (laserRadarVorher) toggleOverlay('radar');
   laserAn = true;
   if (!laserGrenzen) laenderGrenzenHolen().then(g => {
     laserGrenzen = g;
@@ -9144,6 +9160,8 @@ function laserStart() {
 
 function laserEnde(zeigen = true) {
   laserAn = false;
+  if (laserRadarVorher && !auflageGewaehlt('radar')) toggleOverlay('radar');
+  laserRadarVorher = false;
   laserStelle = null;
   laserZiel = null;
   laserLaedt = null;
@@ -14653,6 +14671,29 @@ function kartePassen(grenzen, o = {}) {
 }
 
 /** Wie viel unten von Anwendungen und Werkzeugleiste belegt ist (ab 1010 px). */
+/** Ränder für Sprechblasen auf der Karte: links die Spalte, oben Suche bzw. Radar, unten was dort steht (Tafeln,
+ *  Leisten). Vorher fest 86/24 px — bei offener Laser-Tafel öffnete die Webcam-Blase dahinter (03.12.2026). */
+/* Unterkante der Radarleiste für den Nordpfeil am Handy (style.css, --radar-unten) */
+if (window.ResizeObserver) {
+  const radarEl = document.getElementById('radar');
+  if (radarEl) new ResizeObserver(() => {
+    const u = radarEl.hidden ? 0 : Math.round(radarEl.getBoundingClientRect().bottom);
+    if (u) document.documentElement.style.setProperty('--radar-unten', `${u}px`);
+  }).observe(radarEl);
+}
+
+function blasenRand() {
+  let oben = 86;
+  for (const id of ['#radar', '#routeKopf']) {
+    const k = $(id);
+    if (k && !k.hidden && getComputedStyle(k).display !== 'none') oben = Math.max(oben, Math.round(k.getBoundingClientRect().bottom) + 12);
+  }
+  // Am Handy steht die Leiste nicht fixed (untenBelegt sieht sie nicht) — ihre Höhe steht in --bh (updateBH)
+  const unten = SEITENLEISTE.matches ? untenBelegt() - 6
+    : (parseInt(getComputedStyle(document.documentElement).getPropertyValue('--bh')) || 0) + 14;
+  return { autoPanPaddingTopLeft: L.point(14 + seitenBreite(), oben), autoPanPaddingBottomRight: L.point(14, Math.max(24, unten)) };
+}
+
 function untenBelegt() {
   let oben = window.innerHeight - 16;
   for (const el of [$('#bottom'), $('#ziel'), $('#live')]) {      // das Radar steht oben
@@ -16782,6 +16823,8 @@ function camSpielerAuf(c) {
   $('#camSpielerTitel').textContent = c.titel;
   $('#camSpielerAlter').textContent = webcamAlter(c.stand) ? `Bild ${webcamAlter(c.stand)}` : '';
   $('#camSpielerFrame').src = c.spieler;
+  // Die Sprechblase mit demselben Bild stand sonst halb verdeckt darüber (03.12.2026, Bildschirmfoto)
+  map.closePopup();
   $('#camSpieler').hidden = false;
   $('#camSpielerZu').focus();
 }
@@ -16901,7 +16944,14 @@ async function camNachladen() {
       title: cam.titel, keyboard: true
     });
     const eintrag = { marke, cam };
-    marke.on('click', () => camBlase(eintrag));
+    marke.on('click', ev => {
+      L.DomEvent.stopPropagation(ev);
+      /* Laserpunkte, Messen, Profil, Route: der Tipp gehört dem Werkzeug wie bei den übrigen Marken — vorher ging
+       * mitten in der Laserwahl die Webcam auf (03.12.2026) */
+      const ziel = tippZiel();
+      if (ziel) { ziel(marke.getLatLng()); return; }
+      camBlase(eintrag);
+    });
     camMarken.set(cam.id, eintrag);
   }
   camSichtbar();
@@ -16922,7 +16972,7 @@ async function camBlase(eintrag) {
     `<span>${alter ? `Bild ${esc(alter)} · ` : ''}<a data-spieler href="${esc(c.spieler || c.link)}" target="_blank" rel="noopener">Zeitraffer ansehen</a></span>` +
     `<small>${CAM_QUELLE}</small>`;
   const blase = L.popup({ className: 'kml-pop', maxWidth: 280,
-    autoPanPaddingTopLeft: L.point(14 + seitenBreite(), 86), autoPanPaddingBottomRight: L.point(14, 24) })
+    ...blasenRand() })
     .setLatLng([c.lat, c.lon]).setContent(inhalt).openOn(map);
   const el = blase.getElement();
   if (el) el.querySelectorAll('[data-spieler]').forEach(a => a.addEventListener('click', ev => {

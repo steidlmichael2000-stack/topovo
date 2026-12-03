@@ -354,7 +354,10 @@ body {
     right: var(--saeule); left: auto;
   }
   .menue-offen .north,
-  body:has(#suggest:not([hidden]), #radar:not([hidden]), #routeKopf:not([hidden])) .north { visibility: hidden; }
+  body:has(#suggest:not([hidden]), #routeKopf:not([hidden])) .north { visibility: hidden; }
+  /* Beim Regenradar nicht weg, sondern darunter (03.12.2026): bei gedrehter Karte fehlte sonst Nord samt dem
+     Knopf zum Zurückdrehen. --radar-unten setzt app.js (Unterkante der Radarleiste). */
+  body:has(#radar:not([hidden])) .north { top: calc(var(--radar-unten, 134px) + 8px); }
   /* Läuft Messen (samt Profil und Mappe) oder die Laserauswahl, treten alle Kreise der
      Säule zurück, auch der eigene — beendet wird über das × der Leiste (Klassen aus app.js) */
   .kreise-mess :is(.maploc, .mapziel, .maplaser, .mapmess),
@@ -362,7 +365,8 @@ body {
 }
 /* Handy quer: Die Suche steht schmal in der Mitte, Nord daneben im Eck */
 @media (orientation: landscape) and (max-height: 500px) and (max-width: 1009px) {
-  .north, .mapziel:not([hidden]) ~ .north { top: 6px; }
+  .north, .mapziel:not([hidden]) ~ .north,
+  body:has(#radar:not([hidden])) .north { top: 6px; }      /* quer endet die Radarleiste vor dem Eck */
 }
 
 /* Laserpunkte in 3D — eigener Knopf über dem Messen (seit November 2026; Abstecken
@@ -1237,7 +1241,10 @@ input[type="range"] { min-width: 0; }
 /* Flex statt Grid: Im Grid zog der lange, nicht umbrechende Titel die Spalte auf seine volle
  * Länge — am Handy wurde der Kasten 503 statt 343 px breit (20.11.2026). */
 .cam-spieler { position: fixed; inset: 0; z-index: 950; display: flex; align-items: center; justify-content: center;
-  padding: calc(16px + var(--sa-oben, 0px)) 16px calc(16px + var(--sa-unten, 0px)); background: rgba(0, 0, 0, .25); }
+  padding: calc(16px + var(--sa-oben, 0px)) 16px calc(16px + var(--sa-unten, 0px));
+  /* Deutlich abgedunkelt und weichgezeichnet: mit nur 25 % schimmerten Leiste und Tafeln (Laserpunkte) durch
+     das Glas des Players, drei Glasflächen übereinander (03.12.2026) */
+  background: rgba(0, 0, 0, .55); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
 .cam-spieler[hidden] { display: none; }
 /* Glas wie Menü, Suche und Leisten (--glass), nicht das dichtere der Desktop-Leiste */
 .cam-spieler-kasten { width: min(860px, 100%); min-width: 0; padding: 10px 12px 10px; border-radius: var(--r);
