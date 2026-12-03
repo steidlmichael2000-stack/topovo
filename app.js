@@ -4077,8 +4077,10 @@ function grundAnwenden() {
 function setBase(which, still = false) {
   if (which === 'sat') which = 'dop';   // gespeichert, als es das Esri-Luftbild noch gab
   if (!GRUNDKARTEN.includes(which)) which = 'osm';
+  const themaVorher = (prefs.base || 'osm') === 'dark';
   prefs.base = which;
   grundAnwenden();
+  if (prefs.theme === 'auto' && themaVorher !== (which === 'dark')) applyTheme();
 
   // Die Rahmen sind grob; wo sie nicht greifen, bleibt der Grund sicher leer
   const c = map.getCenter();
@@ -16570,8 +16572,11 @@ function leisteZu(zu) {
 
 function applyTheme() {
   const el = document.documentElement;
-  if (prefs.theme === 'auto') el.removeAttribute('data-theme');
-  else el.setAttribute('data-theme', prefs.theme);
+  /* Automatisch heißt: wie das Gerät — auf der dunklen Karte aber dunkel; die helle Bedienung sah darauf
+   * fremd aus (03.12.2026) */
+  const thema = prefs.theme === 'auto' && (prefs.base || 'osm') === 'dark' ? 'dark' : prefs.theme;
+  if (thema === 'auto') el.removeAttribute('data-theme');
+  else el.setAttribute('data-theme', thema);
   applyPalette();
   syncButtons();
   // Der Grund unter dem Bild nimmt die Hintergrundfarbe des Themas an (glStil)
@@ -16581,7 +16586,7 @@ function applyTheme() {
 /** Hell oder dunkel — bei 'auto' entscheidet das Betriebssystem. */
 function istHell() {
   if (prefs.theme === 'light') return true;
-  if (prefs.theme === 'dark') return false;
+  if (prefs.theme === 'dark' || (prefs.base || 'osm') === 'dark') return false;
   return window.matchMedia('(prefers-color-scheme: light)').matches;
 }
 

@@ -220,14 +220,14 @@ const TOUR_SCHRITTE = [
   {
     titel: 'Helligkeit und eigener Layer',
     get text() {
-      return 'Ganz unten unter „Karte“, Erscheinungsbild: die App hell, dunkel oder wie das Gerät. ' +
+      return 'Unter „' + (SEITENLEISTE.matches ? 'Ansicht' : 'Erscheinungsbild') + '“: die App hell, dunkel oder wie das Gerät. ' +
         'Unter „' + (SEITENLEISTE.matches ? 'Layer' : 'Eigener Layer') + '“ lässt sich ein beliebiger ' +
         'WMS-, WMTS-, XYZ- oder TileJSON-Dienst über die Karte legen, mit Deckkraft und Anmeldung für geschützte Dienste.';
     },
     // Die Helligkeit steht unten im langen Abschnitt Karte — dorthin rollen; der WMS-Abschnitt bleibt zu
     ziel: () => [tourSichtbar('#themaZeile + .seg'), tourSichtbar('#sheet [data-sec="wms"] > summary')].filter(Boolean),
     vorher: () => {
-      tourAbschnitt('karte');
+      tourAbschnitt('darstellung');
       const seg = document.querySelector('#themaZeile + .seg');
       if (seg) seg.scrollIntoView({ block: 'center' });
     },

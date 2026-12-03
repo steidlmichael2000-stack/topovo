@@ -146,6 +146,7 @@
     <button type="button" data-schiene="wetter"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6-1.3A4.7 4.7 0 0 0 7 18.5z"/></svg><span>Wetter</span></button>
     <button type="button" data-schiene="kml"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8.5L18 6.5V21H6zM14.5 3v3.5H18"/><circle cx="12" cy="13.5" r="2.2"/></svg><span>KML</span></button>
     <button type="button" data-schiene="wms"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l9 4.5-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></svg><span>Layer</span></button>
+    <button type="button" data-schiene="darstellung" class="schiene-unten"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></svg><span>Ansicht</span></button>
     <button type="button" data-schiene="hinweise" class="schiene-unten"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.8v5.7"/><circle class="voll" cx="12" cy="7.7" r="1.1"/></svg><span>Hinweise</span></button>
   </nav>
   <!-- Icon und Name oben links (nur ab 1010 px), wie BayernAtlas und Apple Karten:
@@ -333,12 +334,6 @@
       </label>
       <!-- Helligkeit der App: seit 30.11.2026 hier statt eines eigenen Abschnitts „Ansicht“,
            der für drei Knöpfe einen ganzen Platz in der Symbolspalte belegte -->
-      <p class="pal-label" id="themaZeile">Erscheinungsbild</p>
-      <div class="seg" role="group" aria-label="Erscheinungsbild der App">
-        <button class="seg-btn" type="button" data-theme="auto" data-ik="auto">Automatisch</button>
-        <button class="seg-btn" type="button" data-theme="light" data-ik="sonne">Hell</button>
-        <button class="seg-btn" type="button" data-theme="dark" data-ik="mond">Dunkel</button>
-      </div>
       <!-- Die Erklärungen stehen erst nach einem Tipp auf „Erklärung" da; offen
            waren sie länger als die Bedienung selbst. -->
       <button type="button" class="erkl-knopf" aria-expanded="false" aria-controls="erklKarte">Erklärung</button>
@@ -592,6 +587,18 @@
       <a href="mailto:kontakt.topovo@gmail.com">kontakt.topovo@gmail.com</a>.</p>
       </details>
 
+    </details>
+
+    <!-- Erscheinungsbild der App (03.12.2026 aus „Karte“ herausgelöst — so gewünscht) -->
+    <details class="sheet-sec" data-sec="darstellung">
+      <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></svg><h2>Erscheinungsbild</h2></summary>
+      <p class="pal-label" id="themaZeile" hidden>Erscheinungsbild</p>
+      <div class="seg" role="group" aria-label="Erscheinungsbild der App">
+        <button class="seg-btn" type="button" data-theme="auto" data-ik="auto">Automatisch</button>
+        <button class="seg-btn" type="button" data-theme="light" data-ik="sonne">Hell</button>
+        <button class="seg-btn" type="button" data-theme="dark" data-ik="mond">Dunkel</button>
+      </div>
+      <p class="fine">Automatisch folgt dem Gerät — und ist auf der dunklen Karte immer dunkel.</p>
     </details>
 
     <!-- Schnellzugriff: welche runden Knöpfe rechts unten am Handy stehen (SCHNELL in app.js) -->
