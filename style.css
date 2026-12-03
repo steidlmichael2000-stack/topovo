@@ -2499,6 +2499,14 @@ body { font-variant-numeric: tabular-nums; }
 .lz-regen-hinweis { margin: 12px 0 0; font-size: .74rem; color: var(--muted); }
 /* Fünf Färbungen: Luftbild allein in der letzten Zeile über die ganze Breite */
 .lz-feld { flex: none; width: 10px; height: 10px; border-radius: 3px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .5); }
+/* Auflagen auf dem Boden (03.12.2026 gewünscht): Symbol in der Linienfarbe statt des Farbquadrats — das
+ * Feld selbst ist die Maske, sein Hintergrund die Farbe (laser.js setzt sie beim Umfärben weiter dorthin) */
+.lz-feld.lz-ik { width: 16px; height: 16px; border-radius: 0; box-shadow: none;
+  -webkit-mask: var(--ik) center / contain no-repeat; mask: var(--ik) center / contain no-repeat; }
+.lz-feld.lz-ik::before { content: none; }
+/* Name darf trennen (Strecken-achsen), das Kürzel rechts bleibt mittig — mit Umbruch rutschte „keine“ nach unten */
+.lz-aufl .lz-klasse { flex-wrap: nowrap; }
+.lz-aufl .lz-klasse .lz-name { flex: 1 1 auto; min-width: 0; hyphens: manual; }
 .lz-skala {
   position: absolute; z-index: 2; left: 50%; top: calc(var(--gap) + 52px + var(--sa-oben)); transform: translateX(-50%);
   width: min(320px, calc(100vw - 130px)); padding: 9px 12px 8px;
@@ -2543,6 +2551,10 @@ body { font-variant-numeric: tabular-nums; }
    stocken. Schrift mit dunklem Hof wie die Namen auf der Karte. */
 .lz-marke.kml { padding: 0 2px; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
   font-weight: 500; color: #fff; text-shadow: 0 0 3px rgba(0, 0, 0, .95), 0 0 2px #000, 0 0 6px rgba(0, 0, 0, .6); }
+/* Flurstücksnummern (NRW, Brandenburg): wie die KML-Namen ohne Glas, in der Katasterfarbe (--kat-farbe aus laser.js) */
+.lz-marke.kat { padding: 0 1px; background: none; box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+  font-size: .62rem; font-weight: 500; color: var(--kat-farbe, #ffd60a);
+  text-shadow: 0 0 3px rgba(0, 0, 0, .95), 0 0 2px #000, 0 0 6px rgba(0, 0, 0, .6); }
 /* Wahl unter KML/GPX und Kataster (langer Druck): über die ganze Breite der Auflagen */
 .lz-wahl { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; padding: 4px 2px 8px; }
 .lz-wahl .pal-label { margin: 4px 0 0; }

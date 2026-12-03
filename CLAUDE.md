@@ -134,7 +134,9 @@ ist, steht die dunkle Karte unverändert.
   dreht, misst das nach (Punkte mit `map.project` ungerundet gegen `gl.project`).
   `map.getCenter()` taugt dafür nicht: Nach `setView` meldet es die gewünschte Mitte, gezeichnet
   ist die auf ganze Pixel gerundete (0,47 px daneben).
-- MapLibre wird erst geladen, wenn die Wahl es braucht (`glGebraucht`): rund 1,2 MB.
+- MapLibre wird erst geladen, wenn die Wahl es braucht (`glGebraucht`): rund 1,2 MB. Scheitert das nicht an WebGL
+  (`glKaputtNetz`: Netz, lokaler Server kurz weg), versucht `kachelnNeu` es wieder; die Meldung kommt nur einmal (03.12.2026 —
+  vorher fehlten Straßen und Ortsnamen bis zum Neuladen).
 - **Update nur bewusst:** Version aus der npm-Registry holen, gegen `dist.integrity` (SHA-512)
   prüfen, keine Version nehmen, die erst ein paar Tage alt ist. Am 30.09.2026 so mit 6.10.0
   gemacht. Kopiert werden `maplibre-gl.mjs`, `maplibre-gl-shared.mjs`, `maplibre-gl-worker.mjs`,
@@ -670,6 +672,22 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (`baumKlassen: []`), Rauschen startet aus. Land je Kachel nach `laender-grenzen.json` (`laserLandVon`) — NRW schickt für
   Kacheln außerhalb ein 404 **ohne** CORS-Kopf, der Browser sähe nur einen Netzfehler. Neues Land: Eintrag in
   `LASER_LAENDER`, Klassen nach der Produktbeschreibung prüfen, nicht raten.
+- **Brandenburg** (03.12.2026, v177): `LASER_LAENDER.bb`, je km eine ZIP der LGB (`als_33368-5808.zip`, CORS *, Range,
+  Content-Length, dl-de/by-2-0), darin zuerst das LAZ deflate-gepackt (LAS 1.4, Format 6, 100–130 MB) — `lazStrom` in
+  laser-werk.js entpackt im Strom (DecompressionStream, endet nach csz) beim Ansehen und beim Speichern. **UTM 33**: intern
+  mit Zonenziffer vor dem Rechtswert (33 368 000, `LASER_ZONE`, `lzHin`/`lzZurueck`, `kopfFuer` im Worker) — Kachelnamen
+  `33368_5808` kollidieren so nie mit NRW, die km-Rechnung bleibt, die Rückrechnung erkennt die Zone an der Zahl. Luftbild,
+  Kataster, Export bekommen den Rechtswert ohne Ziffer und EPSG:25833 (`laserBbox`, `zielPunkt` 'utm33', `LAS_CRS.utm33`);
+  DB_REF/DHDN auch GK5 (geprüft gegen PROJ 0,4/0,6 mm). Klassen nicht veröffentlicht — ausgezählt (`KLASSEN_BB`): 0 erste
+  Echos/Bewuchs, 1 niedrig, 2 Boden, 20 letzte Echos über Boden; keine Gebäudeklasse → keine Bäume, LoD2 nicht angeschlossen.
+  Der LGB-Server ist langsam (0,2–1,5 MB/s gemessen); die Android-Nativ-Stufe greift bei ZIP nicht.
+- **Kataster als Linien** (03.12.2026, NRW + Brandenburg, `LASER_FLURSTUECKE` → `info.flurstuecke`): ALKIS vereinfacht —
+  NRW-WFS (GML), Brandenburg OGC API (GeoJSON) —, jede Grenze einmal per `aufBoden` auf den Laserboden, Nummern
+  (`katNamenSetzen`, nur nah, nach den Straßennamen). „Verdecken“ (langer Druck auf Kataster, gemerkt als `katVerdeckt`)
+  nimmt `katLinMatV` (GEB_FS gegen die Tiefe der Punkte wie die Höhenlinien). Bayern hat nur die Parzellarkarte als Bild —
+  dort färbt sie weiter die Punkte. `aufBoden` endet am Umriss der Auswahl (`imUmriss`), nicht erst am Quadrat — vorher liefen
+  Achsen, Straßen, KML-Linien über den Kreis hinaus. Abschnitt der Tafel heißt „Infrastruktur und Kataster“, die Knöpfe
+  tragen Symbole in ihrer Linienfarbe (`.lz-feld.lz-ik`).
 - **Kacheln der BVV sind keine COPC** (LAS 1.2, Format 1, Fluglinien-Reihenfolge): jeder Ausschnitt
   lädt die ganzen Kacheln. Nicht versuchen, per Bytebereich nur Teile zu holen — durch den Worker
   kommen weder Größe noch Bereiche an (der BVV-Server gzippt, sobald Cloudflare gzip anbietet;

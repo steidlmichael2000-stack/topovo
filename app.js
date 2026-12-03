@@ -2299,6 +2299,9 @@ let gl = null;            // die MapLibre-Karte, sobald geladen
 let glVersprechen = null; // läuft das Laden schon?
 let glAn = false;         // zeichnet MapLibre gerade den Grund?
 let glKaputt = false;     // ließ es sich nicht laden (kein WebGL, offline beim ersten Mal)?
+/* Nicht an WebGL gescheitert (Netz, lokaler Server kurz weg): dann versucht es kachelnNeu wieder —
+ * bis 03.12.2026 blieben Straßen und Ortsnamen bis zum Neuladen der Seite weg. Die Meldung nur einmal. */
+let glKaputtNetz = false, glNeuVersuch = false;
 let glDeckung = 1;
 let glStilZuletzt = '';   // der zuletzt gesetzte Stil, als Text — gleich heißt: nichts tun
 let glQuellenZuletzt = [];
@@ -2706,6 +2709,7 @@ const GlGrund = L.Layer.extend({
     m.on('zoomanim', glZoomGleiten);
     glQuellenErneuern();
     glLaden().then(() => {
+      glNeuVersuch = false;
       glStilSetzen();
       glNachziehen();
       gl.resize();     // war das Feld beim Anlegen noch verborgen, stimmt die Größe sonst nicht
@@ -2715,13 +2719,16 @@ const GlGrund = L.Layer.extend({
        * Straßen und Namen. */
       console.warn('MapLibre nicht verfügbar:', err);
       glKaputt = true;
+      glKaputtNetz = !/webgl/i.test(String((err && err.message) || err));
+      const schonGesagt = glNeuVersuch;
       if ((prefs.base || 'osm') === 'dark') {
         toast('Dunkle Karte nicht verfügbar — zurück auf die normale Karte.');
         setBase('osm');
       } else {
-        toast('Straßen und Ortsnamen gerade nicht verfügbar.');
+        if (!schonGesagt) toast('Straßen und Ortsnamen gerade nicht verfügbar.');
         grundAnwenden();
       }
+      if (glKaputtNetz) kachelnNeuSpaeter();
     });
     return this;
   },
@@ -3632,6 +3639,8 @@ function kachelnNeuSpaeter(ms) {
 function kachelnNeu() {
   if (!navigator.onLine) return;              // 'online' holt es nach
   let neu = false;
+  // MapLibre selbst noch einmal laden, wenn es nur am Netz lag (siehe glKaputtNetz)
+  if (glKaputt && glKaputtNetz) { glKaputt = false; glNeuVersuch = true; grundAnwenden(); neu = true; }
   for (const id of glFehlerQuellen) {
     const q = gl && gl.getSource(id);
     if (q && q.setTiles && q.tiles) q.setTiles(q.tiles);        // Raster: gleiche Adressen, alle Kacheln neu
@@ -8104,7 +8113,7 @@ function merkPunkt(lat, lon) {
     `<span class="kml-zeile">${utmText(lat, lon)}</span>` +
     hoeheZeile(lat, lon) +
     /* Vier Handlungen als 2 × 2 (30.11.2026 gewünscht, mit „In 3D“ dazu): kurze Namen, Symbol darüber.
-     * Ohne Laserdaten (außerhalb Bayern/NRW) nimmt die Route die ganze untere Reihe. */
+     * Ohne Laserdaten (außerhalb der Länder in LASER_LAENDER) nimmt die Route die ganze untere Reihe. */
     `<div class="kml-raster">` +
     mapsKnopf(lat, lon, 'Google Maps') +
     `<button type="button" class="kml-km" data-merkkm data-ik="stein">Kilometer</button>` +
@@ -8895,8 +8904,50 @@ const LASER_LAENDER = {
     boden: [2, 9, 26],
     baumKlassen: [],
     luftbild: true, kataster: true, gebaeude: true
+  },
+  /* Brandenburg (03.12.2026, LGB, dl-de/by-2-0): data.geobasis-bb.de gibt CORS *, Bytebereiche und
+   * Content-Length frei. Je km eine ZIP (`als_33368-5808.zip`), darin das LAZ deflate-gepackt (LAS 1.4,
+   * Format 6, rund 15–18 Mio. Punkte, 100–130 MB) — laser-werk.js entpackt den ersten Eintrag im Strom
+   * (lazStrom). Lage in UTM 33 (EPSG:25833), Höhen DHHN2016. Eine Klassentabelle veröffentlicht die LGB
+   * nicht; an 33368_5808 ausgezählt: 2 Boden (nur letzte Echos), 0 erste Echos bei Mehrfachechos (Kronen,
+   * im Mittel 12 m über Boden), 1 niedrig (0,5–3 m), 20 letzte Echos über Boden (Dächer, Stämme) — wie NRW
+   * ohne Gebäudeklasse, also keine Bäume. LoD2 gibt es offen, ist hier aber noch nicht angeschlossen. */
+  bb: {
+    rahmen: { s: 51.35, n: 53.56, w: 11.26, o: 14.77 },
+    url: k => `https://data.geobasis-bb.de/geobasis/daten/als/laz/als_${k.replace('_', '-')}.zip`,
+    quelle: 'GeoBasis-DE/LGB (dl-de/by-2-0), bearbeitet',
+    quelleKurz: '© GeoBasis-DE/LGB (dl-de/by-2-0)',
+    lazName: 'der LGB',
+    klassen: 'bb',
+    boden: [2],
+    baumKlassen: [],
+    luftbild: true, kataster: true, gebaeude: false
   }
 };
+/* UTM-Zone je Land. Brandenburg rechnet in UTM 33 — mit UTM 32 lägen Strecken dort bis 0,3 % zu lang.
+ * Intern steht vor dem Rechtswert die Zonenziffer wie in den Dateinamen der LGB (33 368 000 statt
+ * 368 000): Kachelnamen (`33368_5808`) kommen so nie mit UTM-32-Kacheln in NRW durcheinander, die
+ * ganze Kachelrechnung (÷ 1000) bleibt, und lzZurueck erkennt die Zone allein an der Größe der Zahl.
+ * Hinaus (Luftbild, Kataster, Export) geht der Rechtswert ohne Ziffer mit EPSG:25833. */
+const LASER_ZONE = { by: 32, nw: 32, bb: 33 };
+let laserZone = 32;
+const zoneVersatz = z => z === 32 ? 0 : z * 1e6;
+const lzHinIn = (z, lat, lon) => z === 32 ? utm32Hin(lat, lon) : tmHin(lat, lon, ELL_GRS80, 6 * z - 183, 0.9996, z * 1e6 + 5e5);
+const lzHin = (lat, lon) => lzHinIn(laserZone, lat, lon);
+function lzZurueck(e, n) {
+  if (e < 1e7) return utm32Zurueck(e, n);
+  const z = Math.floor(e / 1e6);
+  return tmZurueck(e, n, ELL_GRS80, 6 * z - 183, 0.9996, z * 1e6 + 5e5);
+}
+const kachelZone = k => { const ke = Number(k.split('_')[0]); return ke >= 10000 ? Math.floor(ke / 1000) : 32; };
+const laserZoneBei = (lat, lon) => LASER_ZONE[laserLandBei(lat, lon)] || 32;
+/** Wechselt die Zone (Tipp in einem anderen Land): die alte Wahl passt dann nicht mehr und geht. */
+function laserZoneSetzen(z) {
+  if (z === laserZone) return;
+  laserZone = z;
+  laserStelle = null; laserZiel = null; laserUmriss = null; laserEntwurf = [];
+  laserWahl.clear();
+}
 const LASER_ATTR = landQuelle('Laserpunkte', Object.keys(LASER_LAENDER));
 /* Welches Land: sobald die Landesgrenzen da sind (laenderGrenzenHolen, VG250 auf 100 m vereinfacht) nach
  * der Grenze, bis dahin nach den groben Rahmen. Nötig, weil NRW für Kacheln außerhalb ein 404 ohne
@@ -8915,10 +8966,14 @@ const laserLandBei = (lat, lon) => {
 };
 /** Land einer Kachel (`ke_kn`): Mitte oder eine Ecke im Land (Randkacheln liegen nur zum Teil darin). */
 const laserLandVon = k => {
-  const [ke, kn] = k.split('_').map(Number), e = ke * 1000, n = kn * 1000;
-  if (!laserGrenzen) return laserLandBei(...utm32Zurueck(e + 500, n + 500));
-  const punkte = [[500, 500], [1, 1], [999, 1], [1, 999], [999, 999], [500, 1], [500, 999], [1, 500], [999, 500]];
-  return Object.keys(LASER_LAENDER).find(l => punkte.some(([de, dn]) => laserImLand(l, e + de, n + dn))) || null;
+  const [ke, kn] = k.split('_').map(Number), e = ke * 1000, n = kn * 1000, z = kachelZone(k);
+  // Nur Länder derselben Zone: eine UTM-32-Kachel über Brandenburg hätte keine Datei dort
+  const passt = l => l && (LASER_ZONE[l] || 32) === z ? l : null;
+  if (!laserGrenzen) return passt(laserLandBei(...lzZurueck(e + 500, n + 500)));
+  // Die Grenzen liegen in UTM32 vor
+  const in32 = z === 32 ? (de, dn) => [e + de, n + dn] : (de, dn) => utm32Hin(...lzZurueck(e + de, n + dn));
+  const punkte = [[500, 500], [1, 1], [999, 1], [1, 999], [999, 999], [500, 1], [500, 999], [1, 500], [999, 500]].map(([de, dn]) => in32(de, dn));
+  return Object.keys(LASER_LAENDER).find(l => passt(l) && punkte.some(([pe, pn]) => laserImLand(l, pe, pn))) || null;
 };
 let laserAn = false;
 let laserStelle = null;      // { e, n } — Mitte des Rahmens in UTM32
@@ -9134,13 +9189,97 @@ const LASER_KATASTER = {
   by: 'https://geoservices.bayern.de/od/wms/alkis/v1/parzellarkarte?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap'
     + '&LAYERS=by_alkis_parzellarkarte_umr_schwarz&STYLES=&CRS=EPSG:25832&FORMAT=image/png&TRANSPARENT=TRUE',
   nw: 'https://www.wms.nrw.de/geobasis/wms_nw_alkis?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap'
-    + '&LAYERS=adv_alkis_flurstuecke&STYLES=&CRS=EPSG:25832&FORMAT=image/png&TRANSPARENT=TRUE'
+    + '&LAYERS=adv_alkis_flurstuecke&STYLES=&CRS=EPSG:25832&FORMAT=image/png&TRANSPARENT=TRUE',
+  // Brandenburg (03.12.2026): ALKIS-WMS der LGB, Flurstücke mit Nummern, CORS *, bis 8000 px, in UTM 33
+  bb: 'https://isk.geobasis-bb.de/ows/alkis_wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap'
+    + '&LAYERS=adv_alkis_flurstuecke&STYLES=&CRS=EPSG:25833&FORMAT=image/png&TRANSPARENT=TRUE'
 };
-const laserKatasterUrl = land => (e0, n0, e1, n1, w, h) => LASER_KATASTER[land] + `&BBOX=${e0},${n0},${e1},${n1}&WIDTH=${w}&HEIGHT=${h}`;
+/* Die Ansicht rechnet mit Zonenziffer (siehe LASER_ZONE) — die Dienste bekommen den Rechtswert ohne */
+const laserBbox = (land, e0, n0, e1, n1) => { const d = zoneVersatz(LASER_ZONE[land] || 32); return `${e0 - d},${n0},${e1 - d},${n1}`; };
+const laserKatasterUrl = land => (e0, n0, e1, n1, w, h) => LASER_KATASTER[land] + `&BBOX=${laserBbox(land, e0, n0, e1, n1)}&WIDTH=${w}&HEIGHT=${h}`;
 
-// Luftbild: das DOP20 des Landes aus LAND_WMS, gleich in UTM32 (NRW gibt CORS ebenfalls frei)
+/* Flurstücke als Geometrie (03.12.2026 gewünscht: „echte Linien, auf Geländehöhe“): ALKIS vereinfacht
+ * (AdV-Schema, in beiden Ländern dieselben Felder) — NRW als WFS (nur GML, CORS für die anfragende
+ * Herkunft, ~2,7 MB und 1,6 s je km² in Köln), Brandenburg als OGC API Features (GeoJSON, CORS *,
+ * dl-de/by-2-0, ~0,5 MB, aber ~9 s je km² in Potsdam). Bayern gibt die Flurstücke nur als Bild
+ * (Parzellarkarte) — dort bleibt die Einfärbung (laser.js, katasterLaden). Gibt
+ * [{ ringe: [[[e, n] …]], nr: 'Zähler/Nenner', flaeche, lage, mitte: [e, n] }] in den Koordinaten der
+ * Ansicht (Brandenburg mit Zonenziffer, siehe LASER_ZONE). */
+const LASER_FLURST_MAX = 20000;
+const xmlText = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, "'").replace(/&amp;/g, '&');
+/** Wo die Nummer hinkommt: Schwerpunkt des größten Rings, liegt der draußen (Haken, Ringe),
+ *  die Mitte des breitesten Stücks auf der Waagerechten durch ihn. */
+function flurstMitte(ringe) {
+  let best = null, bestA = 0;
+  for (const r of ringe) {
+    let a = 0, cx = 0, cy = 0;
+    for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const f = r[j][0] * r[i][1] - r[i][0] * r[j][1];
+      a += f; cx += (r[j][0] + r[i][0]) * f; cy += (r[j][1] + r[i][1]) * f;
+    }
+    if (Math.abs(a) > bestA) { bestA = Math.abs(a); best = { r, c: a ? [cx / (3 * a), cy / (3 * a)] : r[0] }; }
+  }
+  if (!best) return null;
+  if (laserImUmriss(best.r, ...best.c)) return best.c;
+  const y = best.c[1], xs = [];
+  for (let i = 0, j = best.r.length - 1; i < best.r.length; j = i++) {
+    const [xa, ya] = best.r[j], [xb, yb] = best.r[i];
+    if ((ya > y) !== (yb > y)) xs.push(xa + (y - ya) * (xb - xa) / (yb - ya));
+  }
+  xs.sort((a, b) => a - b);
+  let m = best.r[0], w = -1;
+  for (let k = 0; k + 1 < xs.length; k += 2) if (xs[k + 1] - xs[k] > w) { w = xs[k + 1] - xs[k]; m = [(xs[k] + xs[k + 1]) / 2, y]; }
+  return m;
+}
+function flurstueck(ringe, zae, nen, flaeche, lage) {
+  ringe = ringe.filter(r => r.length > 2);
+  return { ringe, nr: zae ? (nen ? `${zae}/${nen}` : String(zae)) : '', flaeche: Number(flaeche) || null, lage: lage || '', mitte: flurstMitte(ringe) };
+}
+async function flurstueckeNw(e0, n0, e1, n1) {
+  const raus = [], seite = 5000;
+  for (let start = 0; start < LASER_FLURST_MAX; start += seite) {
+    const r = await fetch('https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature'
+      + `&TYPENAMES=ave:Flurstueck&BBOX=${e0},${n0},${e1},${n1},urn:ogc:def:crs:EPSG::25832&SRSNAME=urn:ogc:def:crs:EPSG::25832`
+      + `&COUNT=${seite}&STARTINDEX=${start}`);
+    if (!r.ok) throw new Error(`Flurstücke NRW: HTTP ${r.status}`);
+    const teile = (await r.text()).split('<wfs:member>').slice(1);
+    for (const m of teile) {
+      const wert = n => { const a = m.indexOf(`<${n}>`); return a < 0 ? '' : xmlText(m.slice(a + n.length + 2, m.indexOf(`</${n}>`, a))); };
+      const ringe = [...m.matchAll(/<gml:posList[^>]*>([^<]*)<\/gml:posList>/g)].map(x => {
+        const z = x[1].trim().split(/\s+/).map(Number), p = [];
+        for (let i = 0; i + 1 < z.length; i += 2) p.push([z[i], z[i + 1]]);
+        return p;
+      });
+      raus.push(flurstueck(ringe, wert('flstnrzae'), wert('flstnrnen'), wert('flaeche'), wert('lagebeztxt')));
+    }
+    if (teile.length < seite) break;
+  }
+  return raus;
+}
+async function flurstueckeBb(e0, n0, e1, n1) {
+  const v = zoneVersatz(33), crs = 'http://www.opengis.net/def/crs/EPSG/0/25833', raus = [];
+  let url = `https://ogc-api.geobasis-bb.de/alkis-vereinfacht/v1/collections/flurstueck/items?bbox=${e0 - v},${n0},${e1 - v},${n1}`
+    + `&bbox-crs=${encodeURIComponent(crs)}&crs=${encodeURIComponent(crs)}&limit=1000&f=json`;
+  while (url && raus.length < LASER_FLURST_MAX) {
+    const r = await fetch(url);
+    if (!r.ok) throw new Error(`Flurstücke Brandenburg: HTTP ${r.status}`);
+    const j = await r.json(), fs = j.features || [];
+    for (const f of fs) {
+      const g = f.geometry, p = f.properties || {};
+      if (!g) continue;
+      const polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [];
+      raus.push(flurstueck(polys.flat().map(ring => ring.map(([e, n]) => [e + v, n])), p.flstnrzae, p.flstnrnen, p.flaeche, p.lagebeztxt));
+    }
+    const weiter = fs.length && (j.links || []).find(l => l.rel === 'next');
+    url = weiter ? weiter.href : null;
+  }
+  return raus;
+}
+const LASER_FLURSTUECKE = { nw: flurstueckeNw, bb: flurstueckeBb };
+
+// Luftbild: das DOP20 des Landes aus LAND_WMS, gleich in UTM32 bzw. 33 (NRW und Brandenburg geben CORS ebenfalls frei)
 const laserLuftbildUrl = land => (e0, n0, e1, n1, w, h) =>
-  LAND_WMS.dop[land].replace('EPSG:3857', 'EPSG:25832') + `&BBOX=${e0},${n0},${e1},${n1}&WIDTH=${w}&HEIGHT=${h}&FORMAT=image/jpeg`;
+  LAND_WMS.dop[land].replace('EPSG:3857', `EPSG:258${LASER_ZONE[land] || 32}`) + `&BBOX=${laserBbox(land, e0, n0, e1, n1)}&WIDTH=${w}&HEIGHT=${h}&FORMAT=image/jpeg`;
 
 /* KOSTRA-DWD-2020 für den Regen in der Laseransicht: Niederschlagshöhe je
  * Dauerstufe und Jährlichkeit an der Stelle. Daten aus werkzeug/kostra-bauen.py
@@ -9167,7 +9306,7 @@ async function laserKostra(e, n) {
     return r.json();
   }).catch(err => { kostraIndex = null; throw err; });
   const ix = await kostraIndex;
-  const [x, y] = laea3035(...utm32Zurueck(e, n));
+  const [x, y] = laea3035(...lzZurueck(e, n));
   const c = Math.floor((x - ix.x0) / ix.zelle), z = Math.floor((y - ix.y0) / ix.zelle);
   if (c < 0 || z < 0 || c >= ix.spalten || z >= ix.zeilen) return null;
   const name = `${Math.floor(c / ix.block)}_${Math.floor(z / ix.block)}`;
@@ -9229,7 +9368,7 @@ async function laserAchsen(e0, n0, e1, n1) {
     if (!st) continue;
     for (const g of st.abschnitte) {
       if (g.bb[2] < s || g.bb[0] > n || g.bb[3] < w || g.bb[1] > o) continue;
-      raus.push({ nr: st.nr, ri: g.ri, pts: g.pts.map(p => utm32Hin(p.lat, p.lon)) });
+      raus.push({ nr: st.nr, ri: g.ri, pts: g.pts.map(p => lzHin(p.lat, p.lon)) });
     }
   }
   return raus;
@@ -9338,7 +9477,7 @@ async function ofmImRechteck(e0, n0, e1, n1, namen, was) {
     const r = await fetch(vorlage.replace('{z}', Z).replace('{x}', x).replace('{y}', y));
     if (!r.ok) throw new Error(`OpenFreeMap: HTTP ${r.status}`);
     const ebenen = mvtLesen(await r.arrayBuffer(), namen);
-    const utm = ([u, v]) => utm32Hin(Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / N))) * 180 / Math.PI, (x + u) / N * 360 - 180);
+    const utm = ([u, v]) => lzHin(Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / N))) * 180 / Math.PI, (x + u) / N * 360 - 180);
     return { ebenen, utm };
   }));
 }
@@ -9383,7 +9522,7 @@ async function laserBaumpunkte(e0, n0, e1, n1) {
     if (r.status === 404 || r.status === 204) return;      // außerhalb Bayerns
     if (!r.ok) throw new Error(`LDBV-Vektorkarte: HTTP ${r.status}`);
     const ebenen = mvtLesen(await r.arrayBuffer(), ['Vegetationspunkt', 'Vegetationsflaeche']);
-    const utm = ([u, v]) => utm32Hin(Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / N))) * 180 / Math.PI, (x + u) / N * 360 - 180);
+    const utm = ([u, v]) => lzHin(Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + v) / N))) * 180 / Math.PI, (x + u) / N * 360 - 180);
     for (const f of ebenen.Vegetationspunkt || []) {
       const p = f.typ === 1 && f.eig.klasse === 'Baum' && f.linien[0] && f.linien[0][0];
       // Punkte im Puffer der Nachbarkachel nicht doppelt
@@ -9442,7 +9581,7 @@ function laserKml(e0, n0, e1, n1) {
         ? `${a.autoFeld}: ${kmlWert(ob, a.autoFeld)}` : a.name;
       raus.push({ art: ob.art === 'p' ? 'p' : 'l', name: kmlLabelText(a, ob), farbe: stil.farbe, form: stil.form, hoehe: ob.hoehe, datei, gruppe, band: !!a.gpx && ob.art === 'l',
         aufschlag: mitHoehe ? dbrefEllAufschlag(...ob.koord) : null,
-        pts: (ob.art === 'p' ? [ob.koord] : linie).map(([la, lo]) => utm32Hin(la, lo)) });
+        pts: (ob.art === 'p' ? [ob.koord] : linie).map(([la, lo]) => lzHin(la, lo)) });
     }
   }
   return raus;
@@ -9492,7 +9631,8 @@ function laserAufStelle(lat, lon, text) {
   laserStart();
   // Ein Kreis um die gesuchte Stelle (18.11.2026 gewünscht, vorher das Quadrat des Rahmens)
   laserArt = 'kreis';
-  const [e, n] = utm32Hin(lat, lon);
+  laserZoneSetzen(laserZoneBei(lat, lon));
+  const [e, n] = lzHin(lat, lon);
   laserZiel = { e, n, text };
   laserStelle = { e, n };
   laserUmriss = laserKreisPunkte(e, n, laserRadius);
@@ -9514,7 +9654,7 @@ function laserKacheln() {
   return aus;
 }
 
-const laserEcken = (e0, n0, e1, n1) => [[e0, n0], [e1, n0], [e1, n1], [e0, n1]].map(([e, n]) => utm32Zurueck(e, n));
+const laserEcken = (e0, n0, e1, n1) => [[e0, n0], [e1, n0], [e1, n1], [e0, n1]].map(([e, n]) => lzZurueck(e, n));
 const laserFarbe = () => getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#1761a3';
 
 /** Das Kachelraster im Ausschnitt: dünn gestrichelt, geladene Kacheln blau
@@ -9524,9 +9664,11 @@ function laserRasterZeichnen() {
   if (!laserAn || !laserRasterLayer) return;
   laserRasterLayer.clearLayers();
   if (map.getZoom() < LASER_RASTER_AB) return;
+  // Ohne Wahl folgt das Raster dem Land in der Bildmitte (Brandenburg: Kacheln in UTM 33)
+  if (!laserHatWahl() && !laserEntwurf.length) { const c = map.getCenter(); laserZoneSetzen(laserZoneBei(c.lat, c.lng)); }
   const b = map.getBounds();
   const ecken = [[b.getSouth(), b.getWest()], [b.getSouth(), b.getEast()], [b.getNorth(), b.getWest()], [b.getNorth(), b.getEast()]]
-    .map(([la, lo]) => utm32Hin(la, lo));
+    .map(([la, lo]) => lzHin(la, lo));
   const ke0 = Math.floor(Math.min(...ecken.map(c => c[0])) / 1000), ke1 = Math.floor(Math.max(...ecken.map(c => c[0])) / 1000);
   const kn0 = Math.floor(Math.min(...ecken.map(c => c[1])) / 1000), kn1 = Math.floor(Math.max(...ecken.map(c => c[1])) / 1000);
   if ((ke1 - ke0 + 1) * (kn1 - kn0 + 1) > 400) return;
@@ -9548,7 +9690,7 @@ function laserRasterZeichnen() {
         fillColor: fuellung, fillOpacity: geraet ? (kachelArt && wahl ? 0.4 : 0.28) : kachelArt && wahl ? 0.3 : da ? 0.16 : 0, interactive: false
       }).addTo(laserRasterLayer);
       if (namen) {
-        const mitte = utm32Zurueck(ke * 1000 + 500, kn * 1000 + 500);
+        const mitte = lzZurueck(ke * 1000 + 500, kn * 1000 + 500);
         const stand = [geraet ? 'gespeichert' : '', da ? 'im Speicher' : ''].filter(Boolean).join(' · ');
         L.marker(mitte, { interactive: false, keyboard: false,
           icon: L.divIcon({ className: 'laser-kachel-name', html: `${k}${stand ? '<br>' + stand : ''}`, iconSize: null }) })
@@ -9563,7 +9705,7 @@ function laserRahmenZeichnen() {
   // Kacheln zeichnet das Raster (gewählte gefüllt); ein Rahmen gehört nur zu Rahmen und Umriss
   if (!laserHatWahl() || laserArt === 'kacheln') { laserLayer.clearLayers(); laserRahmen = null; return; }
   let ecken;
-  if (laserUmrissArt()) ecken = laserUmriss.map(([e, n]) => utm32Zurueck(e, n));
+  if (laserUmrissArt()) ecken = laserUmriss.map(([e, n]) => lzZurueck(e, n));
   else { const { e0, n0, e1, n1 } = laserHuelle(); ecken = laserEcken(e0, n0, e1, n1); }
   if (laserRahmen) { laserRahmen.setLatLngs(ecken); return; }
   laserRahmen = L.polygon(ecken, { color: laserFarbe(), weight: 2.5, fillOpacity: 0.14, className: 'laser-rahmen' }).addTo(laserLayer);
@@ -9580,12 +9722,12 @@ function laserZiehenBinden() {
     if (laserLaedt) return;
     ev.stopPropagation();
     ev.preventDefault();
-    const start = utm32Hin(...(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng(ev)));
+    const start = lzHin(...(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng(ev)));
     const vorher = laserUmrissArt() ? laserUmriss.map(p => p.slice()) : { ...laserStelle };
     map.dragging.disable();
     pfad.setPointerCapture(ev.pointerId);
     const ziehen = e => {
-      const p = utm32Hin(...(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng(e)));
+      const p = lzHin(...(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng(e)));
       const de = p[0] - start[0], dn = p[1] - start[1];
       if (laserUmrissArt()) laserUmriss = vorher.map(([e, n]) => [e + de, n + dn]);
       else laserStelle = { e: vorher.e + de, n: vorher.n + dn };
@@ -9645,12 +9787,14 @@ function laserTipp(latlng) {
   if (laserLaedt || Date.now() - laserGezogen < 400) return;
   const { lat, lng } = L.latLng(latlng);
   if (laserUmrissArt()) { laserEckeTipp(L.latLng(latlng)); return; }
-  if (!laserLandBei(lat, lng)) {
-    laserFehler = 'Laserpunkte gibt es offen nur in Bayern und NRW.';
+  const land = laserLandBei(lat, lng);
+  if (!land) {
+    laserFehler = 'Laserpunkte gibt es offen nur in Bayern, NRW und Brandenburg.';
     laserLeiste();
     return;
   }
-  const [e, n] = utm32Hin(lat, lng);
+  laserZoneSetzen(LASER_ZONE[land] || 32);
+  const [e, n] = lzHin(lat, lng);
   if (laserArt === 'kacheln') {
     const k = `${Math.floor(e / 1000)}_${Math.floor(n / 1000)}`;
     if (laserWahl.has(k)) laserWahl.delete(k);
@@ -9670,7 +9814,12 @@ function laserTipp(latlng) {
  *  Polygon ein Tipp auf den ersten Punkt (ab drei Ecken). Liegt schon ein fertiger
  *  Umriss da, beginnt der Tipp einen neuen — der alte bleibt, bis der neue steht. */
 function laserEckeTipp(ll) {
-  const [e, n] = utm32Hin(ll.lat, ll.lng);
+  // Die erste Ecke legt die Zone fest (ein Umriss liegt in einem Land)
+  if (!laserEntwurf.length) {
+    const land = laserLandBei(ll.lat, ll.lng);
+    if (land) { laserZoneSetzen(LASER_ZONE[land] || 32); laserRahmenZeichnen(); }
+  }
+  const [e, n] = lzHin(ll.lat, ll.lng);
   laserFehler = '';
   if (laserArt === 'rechteck') {
     if (!laserEntwurf.length) { laserEntwurf = [[e, n]]; laserEntwurfZeichnen(); laserLeiste(); return; }
@@ -9689,7 +9838,7 @@ function laserEckeTipp(ll) {
   }
   // Polygon: nahe am ersten Punkt (auf dem Schirm) schließt
   if (laserEntwurf.length >= 3) {
-    const p0 = map.latLngToContainerPoint(utm32Zurueck(...laserEntwurf[0])), p = map.latLngToContainerPoint(ll);
+    const p0 = map.latLngToContainerPoint(lzZurueck(...laserEntwurf[0])), p = map.latLngToContainerPoint(ll);
     if (p0.distanceTo(p) < 16) { laserUmrissSetzen(laserEntwurf); return; }
   }
   laserEntwurf.push([e, n]);
@@ -9757,19 +9906,19 @@ function laserEntwurfZeichnen(ev) {
   }
   laserEntwurfLayer.clearLayers();
   if (!laserAn || !laserEntwurf.length || !laserUmrissArt()) return;
-  const farbe = laserFarbe(), lls = laserEntwurf.map(p => utm32Zurueck(...p));
+  const farbe = laserFarbe(), lls = laserEntwurf.map(p => lzZurueck(...p));
   const zeiger = ev && ev.latlng;
   const stil = { color: farbe, weight: 2.5, interactive: false };
   if (laserArt === 'rechteck') {
     if (zeiger) {
-      const [a] = laserEntwurf, [e, n] = utm32Hin(zeiger.lat, zeiger.lng);
-      L.polygon([[a[0], a[1]], [e, a[1]], [e, n], [a[0], n]].map(p => utm32Zurueck(...p)), { ...stil, dashArray: '5 5', fillOpacity: 0.08 }).addTo(laserEntwurfLayer);
+      const [a] = laserEntwurf, [e, n] = lzHin(zeiger.lat, zeiger.lng);
+      L.polygon([[a[0], a[1]], [e, a[1]], [e, n], [a[0], n]].map(p => lzZurueck(...p)), { ...stil, dashArray: '5 5', fillOpacity: 0.08 }).addTo(laserEntwurfLayer);
     }
   } else if (laserArt === 'kreis') {
     if (zeiger) {
-      const [m] = laserEntwurf, [e, n] = utm32Hin(zeiger.lat, zeiger.lng), r = Math.hypot(e - m[0], n - m[1]);
+      const [m] = laserEntwurf, [e, n] = lzHin(zeiger.lat, zeiger.lng), r = Math.hypot(e - m[0], n - m[1]);
       if (r >= 1) {
-        L.polygon(laserKreisPunkte(m[0], m[1], r).map(p => utm32Zurueck(...p)), { ...stil, dashArray: '5 5', fillOpacity: 0.08 }).addTo(laserEntwurfLayer);
+        L.polygon(laserKreisPunkte(m[0], m[1], r).map(p => lzZurueck(...p)), { ...stil, dashArray: '5 5', fillOpacity: 0.08 }).addTo(laserEntwurfLayer);
         L.polyline([lls[0], zeiger], { ...stil, weight: 1.5, dashArray: '2 4' }).addTo(laserEntwurfLayer);
         // Radius am Zeiger, wie die Kilometerschilder (.ms)
         L.marker(zeiger, { interactive: false, keyboard: false,
@@ -9797,7 +9946,7 @@ async function laserLaden(auswahl = null) {
   const namen = (auswahl ? laserUmrissKacheln(auswahl.umriss).filter(k => laserKacheln().includes(k)) : laserKacheln())
     .filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k));
   if (!namen.length || namen.length > LASER_KACHELN_MAX || laserZuWeit(namen)) return;
-  // Alle Kacheln aus einem Land (Bayern und NRW grenzen nicht aneinander; nur bei „Kacheln“ ließe sich mischen)
+  // Alle Kacheln aus einem Land (Bayern, NRW und Brandenburg grenzen nicht aneinander; nur bei „Kacheln“ ließe sich mischen)
   const landKey = laserLandVon(namen[0]) || 'by', land = LASER_LAENDER[landKey];
   if (namen.some(k => (laserLandVon(k) || 'by') !== landKey)) {
     laserFehler = 'Bitte nur Kacheln aus einem Land wählen.';
@@ -9878,8 +10027,8 @@ async function laserLaden(auswahl = null) {
           ...(land.baumKlassen ? { baumKlassen: land.baumKlassen } : {}),
           ...(unterzeile ? { unterzeile } : {}),
           dichter: a => laserLaden(a), ...(auswahl ? { ausBox: true, ganz: () => laserLaden(), kamera: auswahl.kamera } : {}),
-          utm: utm32Hin, luftbild: land.luftbild ? laserLuftbildUrl(landKey) : null, gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, kostra: laserKostra,
-          achsen: laserAchsen, strassen: laserStrassen, gipfel: laserGipfel, baumpunkte: landKey === 'by' ? laserBaumpunkte : null, kml: laserKml, kmlStil: laserKmlStil, ziel: laserZiel, kataster: land.kataster ? laserKatasterUrl(landKey) : null, katasterFarbe: parzFarbe(),
+          utm: lzHin, utmName: `UTM${laserZone}`, luftbild: land.luftbild ? laserLuftbildUrl(landKey) : null, gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, kostra: laserKostra,
+          achsen: laserAchsen, strassen: laserStrassen, gipfel: laserGipfel, baumpunkte: landKey === 'by' ? laserBaumpunkte : null, kml: laserKml, kmlStil: laserKmlStil, ziel: laserZiel, kataster: land.kataster ? laserKatasterUrl(landKey) : null, flurstuecke: LASER_FLURSTUECKE[landKey] || null, katasterFarbe: parzFarbe(),
           katasterFarben: PARZ_FARBEN, katasterFarbeSetzen: laserKatasterFarbe,
           kacheln: kacheln.filter(k => da.includes(k.kachel)), bereich, umriss, exportieren: laserExportieren, exportAbbrechen: laserExportAbbrechen },
           { beimSchliessen: () => { if (laserExportMelden) laserExportAbbrechen(); if (!laserTausch) wacheLaserZu(); } });

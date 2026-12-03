@@ -180,7 +180,7 @@ const TOUR_SCHRITTE = [
         'zeigt die Punktwolke der Befliegung: Boden, Bewuchs, Gebäude, Leitungen. Auf der Karte erscheint ' +
         'das Raster der Kacheln zu 1 × 1 km; ein Tipp setzt den Ausschnitt, der Rahmen lässt sich ziehen. ' +
         'Im 3D-Bild drehen, mit einem Preset wie „Realismus“ oder „Modell“ ansehen, messen — Distanz, ' +
-        'Fläche, Höhe — und Starkregen über das Gelände laufen lassen. In Bayern und NRW; eine Kachel hat ' +
+        'Fläche, Höhe — und Starkregen über das Gelände laufen lassen. In Bayern, NRW und Brandenburg; eine Kachel hat ' +
         'meist 40 bis 250 MB.';
     },
     ziel: () => SEITENLEISTE.matches ? tourSichtbar('#laserSchieneBtn') : tourSichtbar('#mapLaserBtn')
