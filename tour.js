@@ -210,7 +210,7 @@ const TOUR_SCHRITTE = [
   },
   {
     titel: 'Eigene Dateien und Abstecken',
-    text: 'KML-, KMZ-, GPX-, DXF- und DWG-Dateien bleiben auf dem Gerät, auch ohne Netz. Ein Tipp auf einen ' +
+    text: 'KML-, KMZ-, GPX-, CSV-, DXF- und DWG-Dateien bleiben auf dem Gerät, auch ohne Netz. Ein Tipp auf einen ' +
       'Punkt, dann „Abstecken“: Pfeil und Entfernung zeigen den Weg dorthin — auf Wunsch nach dem ' +
       'Kompass des Handys.',
     ziel: () => tourSichtbar('#sheet [data-sec="kml"]'),

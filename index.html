@@ -144,7 +144,7 @@
     <button type="button" id="mappeSchieneBtn" class="schiene-werkzeug" aria-pressed="false" title="Profilmappe: Querprofile an einer Liste von Kilometern"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3.5h10.5L19 7v13.5H5z"/><path d="M8 16.5l2.5-3.2 2 1.8 3.5-4.6"/><path d="M8 8h5"/></svg><span>Mappe</span></button>
     <button type="button" id="laserSchieneBtn" class="schiene-werkzeug" aria-pressed="false" title="Laserpunkte der Befliegung in 3D"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle class="voll" cx="5" cy="17" r="1.3"/><circle class="voll" cx="9" cy="13.5" r="1.3"/><circle class="voll" cx="13" cy="16" r="1.3"/><circle class="voll" cx="16.5" cy="10" r="1.3"/><circle class="voll" cx="19.5" cy="14.5" r="1.3"/><circle class="voll" cx="11" cy="8.5" r="1.3"/><path d="M2.5 20.5h19"/></svg><span>Laser</span></button>
     <button type="button" data-schiene="wetter"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 18.5h10.5a4 4 0 0 0 .4-8 5.5 5.5 0 0 0-10.6-1.3A4.7 4.7 0 0 0 7 18.5z"/></svg><span>Wetter</span></button>
-    <button type="button" data-schiene="kml"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8.5L18 6.5V21H6zM14.5 3v3.5H18"/><circle cx="12" cy="13.5" r="2.2"/></svg><span>KML</span></button>
+    <button type="button" data-schiene="kml"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8.5L18 6.5V21H6zM14.5 3v3.5H18"/><circle cx="12" cy="13.5" r="2.2"/></svg><span>Dateien</span></button>
     <button type="button" data-schiene="wms"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l9 4.5-9 4.5L3 8zM3 12l9 4.5 9-4.5M3 16l9 4.5 9-4.5"/></svg><span>Layer</span></button>
     <button type="button" data-schiene="darstellung" class="schiene-unten"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></svg><span>Ansicht</span></button>
     <button type="button" data-schiene="hinweise" class="schiene-unten"><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 10.8v5.7"/><circle class="voll" cx="12" cy="7.7" r="1.1"/></svg><span>Hinweise</span></button>
@@ -251,16 +251,15 @@
            dazu die Linien, die die Rechnung belegen. Die Grundkarten stehen in zwei
            Reihen: gezeichnete Karten und Bilder. -->
       <p class="pal-label">Grundkarte</p>
-      <div class="seg seg-zwei" role="group" aria-label="Grundkarte, gezeichnet">
-        <button class="seg-btn" type="button" data-base="osm" data-ik="karte">Karte</button>
-        <button class="seg-btn" type="button" data-base="dark" data-ik="mond">Dunkel</button>
-      </div>
-      <div class="seg seg-zwei" role="group" aria-label="Grundkarte, Bild" style="margin-top:7px">
-        <button class="seg-btn" type="button" data-base="dop" data-ik="foto">Luftbild</button>
-        <!-- Tippen wählt das Relief, lange drücken oder Rechtsklick öffnet darunter
-             die Wahl Grau oder Höhenfarben — wie bei DB-Netz und Festpunkten. -->
-        <button class="seg-btn parz-knopf" type="button" data-base="relief" id="reliefBtn" data-ik="berg" aria-controls="reliefWahl"
-                aria-expanded="false" title="Lange drücken oder Rechtsklick: grau oder Höhenfarben">Relief<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></button>
+      <!-- Seit 03.12.2026 runde Vorschauen wie die Kartenstil-Wahl am Handy (stilVorschau in app.js), nicht
+           verfügbare Karten nach Landesgrenzen ausgeblendet. Relief: Tippen wählt, lange drücken oder
+           Rechtsklick öffnet darunter Grau oder Höhenfarben — die drei Striche hinter dem Namen sagen das. -->
+      <div class="grund-wahl" id="grundWahl" role="group" aria-label="Grundkarte">
+        <button class="grund-knopf" type="button" data-base="osm"><span class="stil-kreis stil-osm"></span><span class="stil-name">Karte</span></button>
+        <button class="grund-knopf" type="button" data-base="dark"><span class="stil-kreis stil-dark"></span><span class="stil-name">Dunkel</span></button>
+        <button class="grund-knopf" type="button" data-base="dop"><span class="stil-kreis stil-dop"></span><span class="stil-name">Luftbild</span></button>
+        <button class="grund-knopf parz-knopf" type="button" data-base="relief" id="reliefBtn" aria-controls="reliefWahl"
+                aria-expanded="false" title="Lange drücken oder Rechtsklick: grau oder Höhenfarben"><span class="stil-kreis stil-relief"></span><span class="stil-name">Relief<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></span></button>
       </div>
       <div class="parz-wahl" id="reliefWahl" hidden>
         <p class="pal-label">Relief zeigen</p>
@@ -444,12 +443,12 @@
     </details>
 
     <details class="sheet-sec" data-sec="kml">
-      <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8.5L18 6.5V21H6zM14.5 3v3.5H18"/><circle cx="12" cy="13.5" r="2.2"/></svg><h2>Eigene KML-, GPX-, DXF- und DWG-Dateien</h2></summary>
+      <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h8.5L18 6.5V21H6zM14.5 3v3.5H18"/><circle cx="12" cy="13.5" r="2.2"/></svg><h2>Lokale Dateien</h2></summary>
       <div class="seg">
-        <button id="kmlAdd" class="seg-btn" type="button" data-ik="ordner">KML, GPX, DXF oder DWG öffnen</button>
+        <button id="kmlAdd" class="seg-btn" type="button" data-ik="ordner">Datei öffnen</button>
       </div>
       <input id="kmlFile" type="file" multiple hidden
-             accept=".kml,.kmz,.gpx,.dxf,.dwg,image/vnd.dxf,application/dxf,image/vnd.dwg,application/acad,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/gpx+xml">
+             accept=".kml,.kmz,.gpx,.csv,.txt,.dxf,.dwg,text/csv,image/vnd.dxf,application/dxf,image/vnd.dwg,application/acad,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/gpx+xml">
       <div id="kmlList" class="kml-list"></div>
 
       <div class="seg" role="group" aria-label="Beschriftung">
@@ -473,12 +472,27 @@
       werden sie als Merkmale gelesen. Dann lassen sich die Symbole <strong>automatisch</strong> danach
       unterscheiden — eine Form je Wert, mit Legende — und dieselben Merkmale in die Beschriftung
       aufnehmen.</p>
+      <p class="fine"><strong>CSV.</strong> Punktlisten mit Name, Rechtswert, Hochwert, Höhe und Code (mit oder ohne
+      Kopfzeile) in Gauß-Krüger oder UTM 32. Bei Gauß-Krüger fragt die App nach DHDN oder DB_REF; die Punkte
+      stehen nach Code gruppiert und mit eigener Form je Code da.</p>
       <p class="fine">Die Dateien werden nur auf diesem Gerät ausgewertet und dort gespeichert —
       nichts davon geht ins Netz. Linienfarben und -stärken der Datei werden übernommen, solange
       keine eigene Farbe gewählt ist; eigene Symbolbilder und Bildüberlagerungen nicht.</p>
       </div>
     </details>
 
+    <!-- Schnellzugriff: welche runden Knöpfe rechts unten am Handy stehen (SCHNELL in app.js) -->
+    <details class="sheet-sec" data-sec="schnell">
+      <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="17" cy="5.5" r="2.8"/><circle cx="17" cy="12" r="2.8"/><circle cx="17" cy="18.5" r="2.8"/><path d="M3.5 6h7M3.5 12h7M3.5 18h7"/></svg><h2>Schnellzugriff</h2></summary>
+      <div id="schnellListe" class="schnell-liste"></div>
+      <button type="button" class="erkl-knopf" aria-expanded="false" aria-controls="erklSchnell">Erklärung</button>
+      <div class="erkl" id="erklSchnell" hidden>
+      <p class="fine">Die runden Knöpfe rechts unten auf dem Handy, oben in der Liste steht oben. An den drei
+      Strichen ziehen sortiert um, − nimmt heraus, ein Tipp unter „Weitere“ nimmt dazu — höchstens fünf.</p>
+      <p class="fine">Messen und Laserpunkte gibt es am Handy nur über ihren Knopf. Am Computer stehen alle
+      Werkzeuge links in der Spalte, dort gilt diese Auswahl nicht.</p>
+      </div>
+    </details>
 
     <!-- Aufgebaut wie die übrigen Abschnitte: Beschriftung über jeder Gruppe,
          flache Knöpfe in einer Reihe, Regler mit Wert. -->
@@ -524,6 +538,17 @@
       Browserdialog Benutzer und Kennwort eingeben und speichern lassen. Der Browser hängt die
       Daten danach selbst an die Kartenanfragen — die App kennt und speichert sie nicht.
       Adresse und Layer-Name bleiben lokal auf diesem Gerät.</p>
+      </div>
+    </details>
+
+    <!-- Erscheinungsbild der App (03.12.2026 aus „Karte“ herausgelöst — so gewünscht) -->
+    <details class="sheet-sec" data-sec="darstellung">
+      <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></svg><h2>Erscheinungsbild</h2></summary>
+      <p class="pal-label" id="themaZeile" hidden>Erscheinungsbild</p>
+      <div class="seg" role="group" aria-label="Erscheinungsbild der App">
+        <button class="seg-btn" type="button" data-theme="auto" data-ik="auto">Automatisch</button>
+        <button class="seg-btn" type="button" data-theme="light" data-ik="sonne">Hell</button>
+        <button class="seg-btn" type="button" data-theme="dark" data-ik="mond">Dunkel</button>
       </div>
     </details>
 
@@ -587,31 +612,6 @@
       <a href="mailto:kontakt.topovo@gmail.com">kontakt.topovo@gmail.com</a>.</p>
       </details>
 
-    </details>
-
-    <!-- Erscheinungsbild der App (03.12.2026 aus „Karte“ herausgelöst — so gewünscht) -->
-    <details class="sheet-sec" data-sec="darstellung">
-      <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 3.5v17a8.5 8.5 0 0 0 0-17z" fill="currentColor" stroke="none"/></svg><h2>Erscheinungsbild</h2></summary>
-      <p class="pal-label" id="themaZeile" hidden>Erscheinungsbild</p>
-      <div class="seg" role="group" aria-label="Erscheinungsbild der App">
-        <button class="seg-btn" type="button" data-theme="auto" data-ik="auto">Automatisch</button>
-        <button class="seg-btn" type="button" data-theme="light" data-ik="sonne">Hell</button>
-        <button class="seg-btn" type="button" data-theme="dark" data-ik="mond">Dunkel</button>
-      </div>
-      <p class="fine">Automatisch folgt dem Gerät — und ist auf der dunklen Karte immer dunkel.</p>
-    </details>
-
-    <!-- Schnellzugriff: welche runden Knöpfe rechts unten am Handy stehen (SCHNELL in app.js) -->
-    <details class="sheet-sec" data-sec="schnell">
-      <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="17" cy="5.5" r="2.8"/><circle cx="17" cy="12" r="2.8"/><circle cx="17" cy="18.5" r="2.8"/><path d="M3.5 6h7M3.5 12h7M3.5 18h7"/></svg><h2>Schnellzugriff</h2></summary>
-      <div id="schnellListe" class="schnell-liste"></div>
-      <button type="button" class="erkl-knopf" aria-expanded="false" aria-controls="erklSchnell">Erklärung</button>
-      <div class="erkl" id="erklSchnell" hidden>
-      <p class="fine">Die runden Knöpfe rechts unten auf dem Handy, oben in der Liste steht oben. An den drei
-      Strichen ziehen sortiert um, − nimmt heraus, ein Tipp unter „Weitere“ nimmt dazu — höchstens fünf.</p>
-      <p class="fine">Messen und Laserpunkte gibt es am Handy nur über ihren Knopf. Am Computer stehen alle
-      Werkzeuge links in der Spalte, dort gilt diese Auswahl nicht.</p>
-      </div>
     </details>
 
   </div>

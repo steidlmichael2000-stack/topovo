@@ -2304,6 +2304,8 @@ const RELIEF_QUELLE = landQuelle('Relief', ['by', 'bw', 'cz', 'at'], true);
  * bitgleich), ganz nah sah man Blöcke von 8 × 8 Bildpunkten. */
 const BVV_NATIV = { dop: 19, relief: 18 };
 
+const DUNKEL_GRUND = '#050505';   // wie .grund-dunkel in style.css
+
 const GL_BILDER = {
   // Alle Länder, je Kachel entschieden (dopKachel, Protokoll in glLaden); Quelle nach Ausschnitt
   dop: { url: 'land://dop/{z}/{x}/{y}', maxzoom: BVV_NATIV.dop, quelle: null },
@@ -2525,7 +2527,7 @@ function glStil() {
       ofm: { type: 'vector', url: OFM_KACHELN }
     },
     layers: [
-      { id: 'hintergrund', type: 'background', paint: { 'background-color': glDeckung < 1 ? '#ffffff' : grund } },
+      { id: 'hintergrund', type: 'background', paint: { 'background-color': glDeckung < 1 ? '#ffffff' : b === 'dark' ? DUNKEL_GRUND : grund } },
       { id: 'bild', type: 'raster', source: 'bild', paint: { 'raster-opacity': glDeckung, 'raster-fade-duration': 0,
         ...(b === 'dark'
           // wie .osm-dunkel: umgekehrt (min > max), um 180° gedreht, entsättigt
@@ -4058,6 +4060,9 @@ const GRUNDKARTEN = ['osm', 'dark', 'dop', 'relief'];
  *  Grundkarte ist aus — sonst läge das Bild doppelt übereinander. Sonst
  *  zeichnet Leaflet die gewählte Karte wie immer. */
 function grundAnwenden() {
+  /* Unter der dunklen Karte dunkler Grund statt --bg (03.12.2026): Beim Herauszoomen standen bis zum
+   * Nachladen helle Flächen da. #050505 ist das Land der umgekehrten OSM-Karte (.osm-dunkel). */
+  document.documentElement.classList.toggle('grund-dunkel', prefs.base === 'dark');
   const mitGl = glGebraucht();
   for (const [kennung, layer] of Object.entries(baseLayers)) {
     const soll = !mitGl && kennung === prefs.base;
@@ -6605,6 +6610,99 @@ async function dxfParse(text, name) {
   return { objekte, titel: '', grenzen: [[sLat, wLon], [nLat, oLon]], sys };
 }
 
+/* ---- CSV-Punktdateien (03.12.2026, so gewünscht) ----
+ * Punktlisten aus der Vermessung, z. B. FP_Staffelstein: „Name,Rechtswert,Hochwert,Höhe,Code“ ohne Kopfzeile,
+ * Höhe teils leer, Gauß-Krüger (Rechtswert 4… = Streifen 4). Mit Kopfzeile werden die Spalten nach Namen
+ * gesucht (Rechts/Ost/East/X, Hoch/Nord/North/Y, Höhe/H/Z, Code/Art/Kennung, Name/Punkt/Nr). Trenner Komma,
+ * Semikolon, Tab oder Leerzeichen; bei Semikolon und Tab darf das Dezimalzeichen ein Komma sein. Das System
+ * erkennt dxfVorschlag (UTM32 mit/ohne 32 vorn, GK nach Stellenzahl), gewählt wird es im selben Dialog wie bei
+ * DXF — bei GK mit DHDN vorgewählt (BeTA2007), UTM ohne Rückfrage. Gruppiert nach Code (ordner), die Formen
+ * unterscheidet kmlAutoFeld am Merkmal „Code“. */
+const istCsv = (name, text) => /\.(csv|txt)$/i.test(name) && !/^\s*</.test(text.slice(0, 200));
+
+function csvZeilen(text) {
+  const zeilen = text.replace(/^\uFEFF/, '').split(/\r\n|\r|\n/).filter(z => z.trim() !== '');
+  if (!zeilen.length) return { zeilen: [], sep: ',' };
+  const probe = zeilen.slice(0, 20);
+  const zaehl = c => probe.reduce((n, z) => n + (z.split(c).length - 1), 0);
+  const sep = [';', '\t', ','].find(c => zaehl(c) >= probe.length) || (zaehl(' ') ? ' ' : ',');
+  const teile = z => (sep === ' ' ? z.trim().split(/\s+/) : z.split(sep)).map(t => t.trim().replace(/^"(.*)"$/, '$1'));
+  return { zeilen: zeilen.map(teile), sep };
+}
+
+async function csvParse(text, name) {
+  const { zeilen, sep } = csvZeilen(text);
+  const zahl = t => {
+    if (t == null) return NaN;
+    let v = String(t).replace(/\s/g, '');
+    if (sep !== ',' && /^-?\d+,\d+$/.test(v)) v = v.replace(',', '.');
+    return v === '' || !/^-?\d+(\.\d+)?$/.test(v) ? NaN : Number(v);
+  };
+  if (!zeilen.length) return { objekte: [], titel: '', grenzen: null };
+
+  // Kopfzeile: in den ersten beiden Spalten mit Zahlen stehen dort keine
+  const kopf = zeilen[0].filter(t => isFinite(zahl(t))).length < 2 ? zeilen.shift().map(t => t.toLowerCase()) : null;
+  const spalte = muster => kopf ? kopf.findIndex(t => muster.test(t)) : -1;
+  let iR = spalte(/^(rechts|ost|east|easting|x|e|y_?gk|rw)/), iH = spalte(/^(hoch|nord|north|northing|y|n|hw)/);
+  let iZ = spalte(/^(höhe|hoehe|hohe|h|z|nhn|elev|height)/), iC = spalte(/^(code|art|kennung|typ|type|cod)/);
+  let iN = spalte(/^(name|punkt|pkt|nr|nummer|id|pnr)/);
+  if (iR < 0 || iH < 0) {
+    /* Ohne (passende) Kopfzeile: Rechts- und Hochwert sind zwei benachbarte Spalten mit Zahlen, die nach
+     * Landeskoordinaten aussehen (Rechts ≥ 100 000, Hoch 5,0–6,2 Mio.) — so wird eine nummerierte erste
+     * Spalte nicht zum Rechtswert. Höhe: die Spalte danach, wenn sie Zahlen trägt oder leer ist. Name: die
+     * Spalte davor. Code: die erste Spalte hinter Hochwert bzw. Höhe. */
+    const probe = zeilen.slice(0, 50), n = probe.length;
+    const breite = Math.max(...probe.map(z => z.length));
+    const mittel = i => { const w = probe.map(z => zahl(z[i])).filter(isFinite).sort((a, b) => a - b); return w.length >= n * 0.9 ? w[w.length >> 1] : NaN; };
+    iR = -1;
+    for (let i = 0; i + 1 < breite && iR < 0; i++) {
+      const r = mittel(i), h = mittel(i + 1);
+      if (r >= 1e5 && h > 5.0e6 && h < 6.2e6) iR = i;
+    }
+    if (iR < 0) throw new Error('keine Spalten mit Rechts- und Hochwert gefunden');
+    iH = iR + 1;
+    if (iZ < 0 && iH + 1 < breite && probe.every(z => (z[iH + 1] || '') === '' || isFinite(zahl(z[iH + 1])))) iZ = iH + 1;
+    if (iN < 0 && iR > 0) iN = iR - 1;
+    if (iC < 0 && Math.max(iH, iZ) + 1 < breite) iC = Math.max(iH, iZ) + 1;
+  }
+  const punkte = zeilen.map((z, i) => ({ r: zahl(z[iR]), h: zahl(z[iH]), z: iZ >= 0 ? zahl(z[iZ]) : NaN,
+    name: iN >= 0 ? z[iN] || '' : String(i + 1), code: iC >= 0 ? z[iC] || '' : '', zeile: z }))
+    .filter(p => isFinite(p.r) && isFinite(p.h));
+  if (!punkte.length) return { objekte: [], titel: '', grenzen: null };
+
+  const vorschlag = dxfVorschlag([{ pts: punkte.map(p => [p.r, p.h]) }]);
+  // GK aus Vermessungslisten ist fast immer DHDN (31468 …) — vorgewählt, DB_REF bleibt wählbar
+  if (vorschlag.sys === 'dbref') { vorschlag.sys = 'dhdn'; vorschlag.text = vorschlag.text.replace('Gauß-Krüger', 'Gauß-Krüger (DHDN)'); }
+  const sys = vorschlag.sys === 'utm' ? 'utm' : await dxfSystemWaehlen(name, vorschlag);
+  if (!sys) return null;
+  let beta = null;
+  if (sys === 'dhdn') {
+    try { beta = await betaLaden(); }
+    catch (e) { console.warn(e); toast('BeTA2007 nicht geladen — DHDN mit sieben Parametern (1–3 m)'); }
+  }
+  const zahlText = t => String(t).trim().replace('.', ',');
+  const objekte = [];
+  let sLat = 90, wLon = 180, nLat = -90, oLon = -180;
+  for (const p of punkte) {
+    const k = dxfNachGrad(p.r, p.h, sys, beta);
+    if (k[0] < sLat) sLat = k[0]; if (k[0] > nLat) nLat = k[0]; if (k[1] < wLon) wLon = k[1]; if (k[1] > oLon) oLon = k[1];
+    const daten = [
+      ...(p.code ? [['Code', p.code]] : []),
+      // wie in der Datei geschrieben (Stellen bleiben), nur mit Dezimalkomma
+      ['Rechtswert', zahlText(p.zeile[iR])], ['Hochwert', zahlText(p.zeile[iH])],
+      ...(isFinite(p.z) ? [['Höhe', zahlText(p.zeile[iZ])]] : []),
+      // weitere Spalten der Datei, mit ihrem Kopf oder als „Spalte n“
+      ...p.zeile.map((t, i) => [kopf ? kopf[i] || `Spalte ${i + 1}` : `Spalte ${i + 1}`, t])
+        .filter(([, t], i) => t !== '' && ![iR, iH, iZ, iC, iN].includes(i))
+    ];
+    objekte.push({ art: 'p', koord: k, ...(isFinite(p.z) ? { hoehe: p.z } : {}), name: p.name, text: '', daten,
+      ordner: p.code || 'Punkte', stil: null });
+  }
+  const inDe = nLat > 47 && sLat < 55.2 && oLon > 5.5 && wLon < 15.2;
+  if (!inDe) throw new Error('liegt mit diesem Koordinatensystem nicht in Deutschland');
+  return { objekte, titel: '', grenzen: [[sLat, wLon], [nLat, oLon]], sys };
+}
+
 /** Länge, Auf- und Abstieg eines Linienzugs als Zeile. hoehen: je Punkt oder null (dann nur die Länge).
  *  schwelle: kleinere Wechsel zählen nicht — GNSS-Höhen rauschen (5 m), das DGM1 kaum (2 m). */
 function gpxKennzahlen(koord, hoehen, schwelle) {
@@ -7279,15 +7377,16 @@ async function kmlOeffnen(dateien) {
       const dxf = dwg || (!istZip && istDxf(datei.name, buf));
       const roh = istZip ? await kmzText(buf) : dxf ? dxfDekodieren(buf) : kmlDekodieren(buf);
       const gpx = !istZip && !dxf && istGpx(datei.name, roh);
-      const geparst = dxf ? await dxfParse(roh, datei.name) : gpx ? gpxParse(roh) : kmlParse(roh);
-      if (!geparst) continue;                // DXF: Auswahl des Systems abgebrochen
+      const csv = !istZip && !dxf && !gpx && istCsv(datei.name, roh);
+      const geparst = dxf ? await dxfParse(roh, datei.name) : gpx ? gpxParse(roh) : csv ? await csvParse(roh, datei.name) : kmlParse(roh);
+      if (!geparst) continue;                // DXF/CSV: Auswahl des Systems abgebrochen
       if (!geparst.objekte.length) { toast(datei.name + ': keine Geometrie gefunden.'); continue; }
 
       const vorlaeufig = { objekte: geparst.objekte };
       const autoFeld = kmlAutoFeld(vorlaeufig);
       const akte = {
         id: 'k' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
-        name: datei.name.replace(/\.(kml|kmz|gpx|dxf|dwg)$/i, '') || 'KML',
+        name: datei.name.replace(/\.(kml|kmz|gpx|dxf|dwg|csv|txt)$/i, '') || 'KML',
         /* Trägt die Datei ein Merkmal, das nach Typ aussieht, werden die Formen
          * gleich danach unterschieden — genau dafür steht es ja drin. */
         symbol: autoFeld ? 'auto' : 'kreis',
@@ -7303,9 +7402,9 @@ async function kmlOeffnen(dateien) {
         objekte: geparst.objekte
       };
 
-      akte.typ = dwg ? 'DWG' : dxf ? 'DXF' : gpx ? 'GPX' : istZip ? 'KMZ' : 'KML';
+      akte.typ = dwg ? 'DWG' : dxf ? 'DXF' : gpx ? 'GPX' : csv ? 'CSV' : istZip ? 'KMZ' : 'KML';
       if (gpx) akte.gpx = true;           // mit abgelegt: im Laserviewer werden ihre Linien zum Band
-      if (dxf) akte.dxf = geparst.sys;     // gewähltes System, nur zur Auskunft
+      if (dxf || csv) akte.dxf = geparst.sys;     // gewähltes System, nur zur Auskunft
       try { await kmlAblegen(akte); }
       catch { toast('Speichern nicht möglich — die Datei ist nur bis zum Neuladen da.'); }
 
@@ -7517,7 +7616,7 @@ async function ifgAuflageZeichnen() {
       for (const kante of sig.kanten) strich(kante, { weight: 1.6, dashArray: '5 4' });
       for (const portal of sig.portale) strich(portal, { weight: 2 });
       griff(sig.mitte, ev => ifgAnlageTipp(ev, () => ifgAnlageWaehlen(a.nr, ev.latlng, {
-        art: 'Tunnel', bez: t.bez, von: t.von, bis: t.bis, laenge: t.laenge
+        art: 'Tunnel', bez: t.bez, von: t.von, bis: t.bis, laenge: t.laenge, pts: t.pts
       })));
     }
   }
@@ -7528,13 +7627,16 @@ async function ifgAuflageZeichnen() {
   if (ab('bruecken')) {
     for (const a of anlagen) for (const br of a.bruecken) {
       if (!imBB(br.bb)) continue;
-      const sig = ifgSignatur(br.pts, 5, 0, 14);
+      /* Mindestens 14 px, sonst bis zur wahren Bauwerkslänge (03.12.2026): Die Linie der InfraGO ist meist
+       * kürzer als das Bauwerk (Median 74 % von „Länge“, 9 % nur ein Punkt) — nah dran stand eine 10-m-Brücke
+       * als 5-m-Strich da. Längere Linien bleiben, wie sie sind. */
+      const sig = ifgSignatur(br.pts, 5, 0, Math.max(14, (br.laenge || 0) / ifgMeterJePixel(br.pts[0])));
       if (!sig) continue;
       neu.push(L.polyline(sig.mitte, { renderer: r, color: saum, weight: 10, opacity: 0.45,
         interactive: false, lineCap: 'butt' }));
       for (const kante of sig.kanten) strich(kante, { weight: 2 });
       griff(sig.mitte, ev => ifgAnlageTipp(ev, () => ifgAnlageWaehlen(a.nr, ev.latlng, {
-        art: 'Brücke', bez: br.bez, von: br.von, bis: br.bis, laenge: br.laenge, kreuzung: br.kreuzung
+        art: 'Brücke', bez: br.bez, von: br.von, bis: br.bis, laenge: br.laenge, kreuzung: br.kreuzung, pts: br.pts
       })));
     }
   }
@@ -7550,7 +7652,7 @@ async function ifgAuflageZeichnen() {
         const res = await ifgLage(a.nr, u.km);
         if (!res) throw new Error('kein Abschnitt');
         applyPoint(a.nr, u.km, { ...res, anlage: {
-          art: 'Bahnübergang', bez: u.bez, details: [u.sicherung, u.strasse].filter(Boolean) } });
+          art: 'Bahnübergang', bez: u.bez, sicherung: u.sicherung, strasse: u.strasse, lage: { lat: u.lat, lon: u.lon } } });
       })));
     }
   }
@@ -7567,6 +7669,11 @@ async function ifgAuflageZeichnen() {
 
   ifgLayer.clearLayers();
   for (const l of neu) l.addTo(ifgLayer);
+}
+
+/** Meter je Bildpunkt der Karte an dieser Stelle (Web-Mercator, Leaflets 256er-Kacheln). */
+function ifgMeterJePixel(q) {
+  return 40075016.686 * Math.cos((q ? q.lat : 50) * Math.PI / 180) / (256 * 2 ** map.getZoom());
 }
 
 /** Signatur einer Anlage in Bildpunkten gerechnet, zurück in Lagen: die Achse
@@ -8070,7 +8177,72 @@ function drawPoint() {
     return;
   }
   if (!view.point) return;
+  // Gewählte Anlage oder Betriebsstelle: die Anlage selbst hervorgehoben statt des Pins (03.12.2026, so gewünscht)
+  if (anlageArt(view.point)) { pointMarker = anlageMarke(view.point, view.km); return; }
   pointMarker = pinZeichnen(view.point, view.km, true, -1);
+}
+
+/* ---- Gewählte Anlage hervorheben (03.12.2026) ----
+ * Statt des blauen Pins zeichnet die Karte die gewählte Anlage selbst in der Signalfarbe nach, in ihrer Form:
+ * Betriebsstelle als großes Quadrat, Brücke als Band mit Geländern, Tunnel als gestricheltes Band mit Portalen,
+ * Bahnübergang als Andreaskreuz im Ring. Die Signaturen rechnen in Bildpunkten (ifgSignatur) — nach dem Zoomen
+ * zeichnet anlageNachZoom neu. Das Kilometerschild steht wie am Pin daneben. Die Art steht in der Leiste als
+ * Abzeichen in derselben Farbe wie hier (ART_KLASSE, .tag.art-…). */
+const ART_KLASSE = { Betriebsstelle: 'bs', 'Brücke': 'br', Tunnel: 'tu', 'Bahnübergang': 'bue' };
+/* Je Art ein Ton, auf heller Karte der kräftige (wie das Abzeichen, .tag.art-… in style.css), auf dunkler Karte und
+ * Luftbild der helle. Betriebsstelle in Lapis, Brücke violett, Tunnel schiefergrau, Bahnübergang rot wie das Kreuz. */
+const ART_FARBE = {
+  hell: { bs: '#1761a3', br: '#6d4fb3', tu: '#52606e', bue: '#c62828' },
+  dunkel: { bs: '#55a5e7', br: '#b49cf0', tu: '#a9b7c6', bue: '#ff7676' }
+};
+
+/** 'Betriebsstelle', 'Brücke', 'Tunnel', 'Bahnübergang' oder '' */
+function anlageArt(p) {
+  if (!p) return '';
+  if (p.quality === 'betriebsstelle') return 'Betriebsstelle';
+  return p.anlage && ART_KLASSE[p.anlage.art] ? p.anlage.art : '';
+}
+
+function anlageMarke(p, km) {
+  const art = anlageArt(p), a = p.anlage || {};
+  const dunkel = ['dark', 'dop'].includes(prefs.base);
+  const farbe = ART_FARBE[dunkel ? 'dunkel' : 'hell'][ART_KLASSE[art]], saum = dunkel ? '#000' : '#fff';
+  const linie = (pts, opt) => L.polyline(pts, { interactive: false, lineCap: 'butt', lineJoin: 'miter', ...opt }).addTo(pointLayer);
+  let ort = [p.lat, p.lon], m = null;
+
+  if ((art === 'Brücke' || art === 'Tunnel') && a.pts && a.pts.length) {
+    const sig = art === 'Brücke'
+      ? ifgSignatur(a.pts, 9, 0, Math.max(22, (a.laenge || 0) / ifgMeterJePixel(a.pts[0])))
+      : ifgSignatur(a.pts, 9, 18, 22);
+    if (sig) {
+      linie(sig.mitte, { color: saum, weight: 24, opacity: 0.8 });
+      linie(sig.mitte, { color: farbe, weight: 14, opacity: art === 'Tunnel' ? 0.55 : 0.9 });
+      for (const k of sig.kanten) {
+        linie(k, { color: saum, weight: 5.5, opacity: 0.9, dashArray: art === 'Tunnel' ? '6 4' : null });
+        linie(k, { color: farbe, weight: 3, opacity: 1, dashArray: art === 'Tunnel' ? '6 4' : null });
+      }
+      for (const q of sig.portale) { linie(q, { color: saum, weight: 5.5 }); linie(q, { color: farbe, weight: 3 }); }
+    }
+    m = L.marker(ort, { interactive: false, keyboard: false, opacity: 0,
+      icon: L.divIcon({ className: '', iconSize: [1, 1] }) }).addTo(pointLayer);
+  } else {
+    if (art === 'Bahnübergang' && a.lage) ort = [a.lage.lat, a.lage.lon];
+    const html = `<span class="anlage-marke ${ART_KLASSE[art]}" style="--art:${farbe}">` +
+      `${art === 'Bahnübergang' ? IFG_BUE_ZEICHEN : ''}</span>`;
+    m = L.marker(ort, { interactive: false, keyboard: false, zIndexOffset: 1000,
+      icon: L.divIcon({ className: '', iconSize: [30, 30], iconAnchor: [15, 15], html }) }).addTo(pointLayer);
+  }
+  if (km != null) {
+    L.marker(ort, { interactive: false, keyboard: false, zIndexOffset: 1000,
+      icon: L.divIcon({ className: '', iconSize: null, iconAnchor: [-20, 12],
+        html: `<span class="pin-km">km ${fmtKm(km)}</span>` }) }).addTo(pointLayer);
+  }
+  return m;
+}
+
+/** Bänder und Geländer sind in Bildpunkten gerechnet — nach dem Zoomen neu */
+function anlageNachZoom() {
+  if (view.point && reihe.length <= 1 && view.point.anlage && view.point.anlage.pts) drawPoint();
 }
 
 /** Ein Pin samt Kilometerschild. `idx` ≥ 0 heißt: Teil einer Reihe und
@@ -9197,6 +9369,7 @@ function laserEnde(zeigen = true) {
   if (laserLayer) laserLayer.clearLayers();
   if (laserRasterLayer) laserRasterLayer.clearLayers();
   laserRahmen = null;
+  laserGriffe = [];
   syncButtons();
   if (zeigen) renderBottom();
 }
@@ -9801,13 +9974,102 @@ function laserRasterZeichnen() {
 function laserRahmenZeichnen() {
   if (!laserLayer) return;
   // Kacheln zeichnet das Raster (gewählte gefüllt); ein Rahmen gehört nur zu Rahmen und Umriss
-  if (!laserHatWahl() || laserArt === 'kacheln') { laserLayer.clearLayers(); laserRahmen = null; return; }
+  if (!laserHatWahl() || laserArt === 'kacheln') { laserLayer.clearLayers(); laserRahmen = null; laserGriffe = []; return; }
   let ecken;
   if (laserUmrissArt()) ecken = laserUmriss.map(([e, n]) => lzZurueck(e, n));
   else { const { e0, n0, e1, n1 } = laserHuelle(); ecken = laserEcken(e0, n0, e1, n1); }
+  laserGriffeZeichnen();
   if (laserRahmen) { laserRahmen.setLatLngs(ecken); return; }
   laserRahmen = L.polygon(ecken, { color: laserFarbe(), weight: 2.5, fillOpacity: 0.14, className: 'laser-rahmen' }).addTo(laserLayer);
   laserZiehenBinden();
+}
+
+/* ---- Ecken greifen (03.12.2026, so gewünscht) ----
+ * Rechteck: die gegriffene Ecke folgt, die gegenüberliegende bleibt stehen. Rahmen: bleibt ein Quadrat um seine
+ * Mitte, die Ecke stellt die Seitenlänge (in den Stufen des Reglers, LASER_SEITE). Polygon und Kreis nicht — dort
+ * gibt es Ecken bzw. den Radiusregler. Die Griffe liegen über dem Rahmen, der Rahmen selbst verschiebt weiter. */
+let laserGriffe = [];
+function laserGriffEcken() {
+  if (laserArt === 'rechteck' && laserUmriss && laserUmriss.length === 4) return laserUmriss;
+  if (laserArt === 'rahmen' && laserStelle && !laserGanzeKachel()) {
+    const { e0, n0, e1, n1 } = laserHuelle();
+    return [[e0, n0], [e1, n0], [e1, n1], [e0, n1]];
+  }
+  return null;
+}
+
+function laserGriffeZeichnen() {
+  const ecken = laserGriffEcken();
+  if (!ecken || laserLaedt) { for (const g of laserGriffe) laserLayer.removeLayer(g); laserGriffe = []; return; }
+  if (laserGriffe.length === 4) { ecken.forEach((p, i) => laserGriffe[i].setLatLng(lzZurueck(...p))); return; }
+  for (const g of laserGriffe) laserLayer.removeLayer(g);
+  laserGriffe = ecken.map((p, i) => {
+    const m = L.marker(lzZurueck(...p), { keyboard: false, zIndexOffset: 1200, bubblingMouseEvents: false,
+      icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
+        html: '<span class="laser-ecke" title="Ecke ziehen: Größe ändern"></span>' }) }).addTo(laserLayer);
+    const el = m.getElement();
+    if (el) el.addEventListener('pointerdown', ev => laserEckeZiehen(ev, i, el));
+    return m;
+  });
+}
+
+function laserEckeZiehen(ev, i, el) {
+  if (laserLaedt) return;
+  ev.stopPropagation();
+  ev.preventDefault();
+  const rechteck = laserArt === 'rechteck';
+  const vorher = rechteck ? laserUmriss.map(p => p.slice()) : laserSeite;
+  const gegen = rechteck ? vorher[(i + 2) % 4] : null;          // bleibt stehen
+  map.dragging.disable();
+  el.setPointerCapture(ev.pointerId);
+  const ziehen = e => {
+    const [pe, pn] = lzHin(...(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng(e)));
+    if (rechteck) {
+      // Mindestens 5 m je Seite, sonst kippt das Rechteck um die feste Ecke
+      const ee = Math.abs(pe - gegen[0]) < 5 ? gegen[0] + (pe >= gegen[0] ? 5 : -5) : pe;
+      const nn = Math.abs(pn - gegen[1]) < 5 ? gegen[1] + (pn >= gegen[1] ? 5 : -5) : pn;
+      const q = [];
+      q[i] = [ee, nn]; q[(i + 2) % 4] = gegen.slice();
+      // Nachbarn: je eine Koordinate von der gezogenen, eine von der festen Ecke (Reihenfolge wie laserEckeTipp)
+      const a = (i + 1) % 4, b = (i + 3) % 4;
+      q[a] = i % 2 === 0 ? [gegen[0], nn] : [ee, gegen[1]];
+      q[b] = i % 2 === 0 ? [ee, gegen[1]] : [gegen[0], nn];
+      laserUmriss = q;
+    } else {
+      const { e, n } = laserStelle;
+      const roh = 2 * Math.max(Math.abs(pe - e), Math.abs(pn - n));
+      const st = LASER_SEITE.schritt;
+      laserSeite = Math.min(LASER_SEITE.max - st, Math.max(LASER_SEITE.min, Math.round(roh / st) * st));
+      const regler = $('#laserSeite'), wert = $('#laserSeiteWert');
+      if (regler) regler.value = String(laserSeite);
+      if (wert) wert.textContent = laserSeiteText();
+    }
+    laserRahmenZeichnen();
+    const kosten = $('#laserKosten');
+    if (kosten) kosten.textContent = laserKosten();
+  };
+  const los = () => {
+    el.removeEventListener('pointermove', ziehen);
+    el.removeEventListener('pointerup', los);
+    el.removeEventListener('pointercancel', los);
+    map.dragging.enable();
+    laserGezogen = Date.now();
+    if (rechteck) {
+      // Wie beim Setzen geprüft (laserUmrissSetzen) — passt es nicht, zurück auf vorher
+      const n = laserUmrissKacheln(laserUmriss).length;
+      if (n > laserWahlMax()) {
+        laserUmriss = vorher;
+        laserNeuGewaehlt();
+        laserFehler = `Die Fläche berührt ${n} Kacheln — höchstens ${laserWahlMax()} gehen auf einmal.`;
+        laserLeiste();
+        return;
+      }
+    }
+    laserNeuGewaehlt();
+  };
+  el.addEventListener('pointermove', ziehen);
+  el.addEventListener('pointerup', los);
+  el.addEventListener('pointercancel', los);
 }
 
 /* Den Rahmen ziehen: am Pfad selbst greifen, solange gezogen wird, steht die
@@ -10651,7 +10913,7 @@ function laserHinweis() {
     ? 'Tipp auf eine Kachel nimmt sie dazu oder heraus.'
     : 'Kacheln antippen.';
   if (laserArt === 'rechteck') return laserEntwurf.length ? 'Jetzt die gegenüberliegende Ecke antippen.'
-    : laserUmriss ? 'Rechteck am Rand ziehen zum Verschieben. Tipp in die Karte beginnt ein neues.'
+    : laserUmriss ? 'Ecke ziehen ändert die Größe, Rand ziehen verschiebt. Tipp in die Karte beginnt ein neues.'
     : 'Tippe zwei gegenüberliegende Ecken an.';
   if (laserArt === 'kreis') return laserEntwurf.length ? 'Jetzt den Rand antippen — der Abstand ist der Radius.'
     : laserUmriss ? 'Kreis am Rand ziehen zum Verschieben, Radius am Regler. Tipp in die Karte beginnt einen neuen.'
@@ -10662,7 +10924,7 @@ function laserHinweis() {
     : 'Tippe die Ecken der Fläche nacheinander an.';
   if (!laserStelle) return 'Auf die Karte tippen.';
   return laserGanzeKachel() ? 'Ganze Kachel 1 × 1 km. Tipp in eine andere Kachel oder Rahmen ziehen wechselt sie.'
-    : 'Rahmen ziehen zum Verschieben, Tipp daneben setzt ihn neu. Ganz rechts am Regler: ganze Kachel.';
+    : 'Ecke ziehen ändert die Größe, Rahmen ziehen verschiebt, Tipp daneben setzt ihn neu. Ganz rechts am Regler: ganze Kachel.';
 }
 
 function laserLeiste() {
@@ -10814,10 +11076,23 @@ async function czHoehe(lat, lon) {
   return h;
 }
 
-/** Höhe am Punkt samt Herkunft: { h, land } mit land 'cz' oder 'de'. */
+/** Höhe am Punkt samt Herkunft: { h, land } mit land 'cz', einem DGM1-Land ('by', 'bw', 'nw')
+ *  oder 'de', wenn das Land nicht bestimmbar war (Grenzen nicht geladen). */
 async function hoeheMitLand(lat, lon) {
   if (await inTschechien(lat, lon).catch(() => false)) return { h: await czHoehe(lat, lon), land: 'cz' };
-  return { h: await hoehenPunkt(lat, lon), land: 'de' };
+  const [h, land] = await Promise.all([hoehenPunkt(lat, lon), dgmLand(lat, lon)]);
+  return { h, land };
+}
+
+/** In welchem DGM1-Land liegt der Punkt? Für den Quellenvermerk an der Höhe (03.12.2026: vorher alle drei). */
+const DGM_LAENDER = { by: 'Bayern: Bayerische Vermessungsverwaltung, CC BY 4.0',
+  bw: 'Baden-Württemberg: LGL-BW, Datenlizenz Deutschland – Namensnennung 2.0', nw: 'NRW: Geobasis NRW, dl-de/zero-2-0' };
+async function dgmLand(lat, lon) {
+  try {
+    const g = await laenderGrenzenHolen();
+    const [e, n] = utm32Hin(lat, lon);
+    return Object.keys(DGM_LAENDER).find(l => g[l] && landEnthaelt(g[l], e, n)) || 'de';
+  } catch { return 'de'; }
 }
 
 function hoeheHolen(lat, lon) {
@@ -10836,8 +11111,7 @@ function hoeheHolen(lat, lon) {
 function hoeheZeile(lat, lon) {
   if (!inHoehenRahmen(lat, lon) && !inCzRahmen(lat, lon)) return '';
   return `<span class="hoehe" data-hoehe="${lat},${lon}" title="Geländehöhe in Metern über Normalhöhennull ` +
-    `aus dem DGM1 — Bayern: Bayerische Vermessungsverwaltung, CC BY 4.0; Baden-Württemberg: LGL-BW, ` +
-    `Datenlizenz Deutschland – Namensnennung 2.0; NRW: Geobasis NRW, dl-de/zero-2-0">Höhe … m</span>`;
+    `aus dem DGM1">Höhe … m</span>`;      // die Quelle des Landes setzt hoeheFuellen
 }
 
 /** Füllt die Platzhalter in el, sobald die Werte da sind. */
@@ -10852,7 +11126,13 @@ function hoeheFuellen(el) {
         z.innerHTML = `Höhe <b>${nfH.format(h)} m</b> Bpv · DMR 5G`;
         z.title = 'Geländehöhe in Metern im Höhensystem Bpv (Ostsee, Kronstadt) aus dem DMR 5G — ČÚZK, CC BY 4.0';
         quelleDauerhaft(CZ_HOEHE_QUELLE);
-      } else if (Number.isFinite(h)) { z.innerHTML = `Höhe <b>${nfH.format(h)} m</b> ü. NHN · DGM1`; quelleDauerhaft(DGM_QUELLE); }
+      } else if (Number.isFinite(h)) {
+        z.innerHTML = `Höhe <b>${nfH.format(h)} m</b> ü. NHN · DGM1`;
+        if (DGM_LAENDER[land]) {
+          z.title = `Geländehöhe in Metern über Normalhöhennull aus dem DGM1 — ${DGM_LAENDER[land]}`;
+          quelleDauerhaft(landQuelle('Höhen DGM1', [land]));
+        } else quelleDauerhaft(DGM_QUELLE);
+      }
       else z.remove();
       if (imBalken) updateBH();
     });
@@ -13245,7 +13525,7 @@ async function lookupByClick(lat, lon) {
   try {
     const { refs, seeds } = await linesNear(lat, lon);
     if (!refs.length) {
-      showError('Hier ist keine nummerierte Strecke erfasst. Näher an ein Gleis tippen.');
+      showError('Hier ist keine nummerierte Strecke erfasst. Näher an ein Gleis tippen.', MELDUNG_KURZ_MS);
       return;
     }
     /* Ohne Kilometerangabe in der Nähe geht es trotzdem weiter: den Startwert
@@ -13478,6 +13758,16 @@ function qualityTag(p) {
   return { cls: d > 1 ? 'bad' : 'warn', text: `${fmtKm(d)} km daneben` };
 }
 
+/** Felder [Name, Wert] als Raster Beschriftung | Wert; leere fallen heraus, \n bricht im Wert um. */
+function felderZeilen(paare) {
+  const z = paare.filter(([, w]) => w != null && String(w).trim() !== '');
+  if (!z.length) return '';
+  return `<dl class="bb-felder">${z.map(([n, w]) =>
+    `<dt>${esc(n)}</dt><dd>${String(w).split('\n').map(esc).join('<br>')}</dd>`).join('')}</dl>`;
+}
+/* InfraGO kürzt den Zustand ab („a.B.“, 217 Betriebsstellen) */
+const ZUSTAND_LANG = { 'a.B.': 'außer Betrieb' };
+
 function renderBottom() {
   /* Ein neues Ergebnis löst ein offenes Profil ab — sonst stünde der Schnitt
    * weiter auf der Karte, während die Leiste von etwas anderem redet. */
@@ -13490,8 +13780,12 @@ function renderBottom() {
   if (!p) { b.hidden = true; updateBH(); return; }
   leisteZu(false);                 // das Ergebnis steht in der Leiste
 
-  const tag = qualityTag(p);
-  let title, sub;
+  /* Art (Betriebsstelle, Brücke, Tunnel, Bahnübergang) als gefülltes Abzeichen in der Farbe der Hervorhebung,
+   * die Genauigkeit daneben als getöntes Schild — zwei verschiedene Aussagen, zwei Formen (03.12.2026). */
+  const art = anlageArt(p);
+  const artTag = art ? `<span class="tag art art-${ART_KLASSE[art]}">${esc(art)}</span>` : '';
+  const tag = p.quality === 'betriebsstelle' ? null : qualityTag(p);
+  let title, sub, felder = '';
 
   /* Feinrechnung nur anbieten, wo sie etwas bringt: in der Richtung km → Position.
    * Beim Kartentipp bringt sie nichts — siehe TAP_ERR. */
@@ -13506,6 +13800,12 @@ function renderBottom() {
     title = p.name;
     sub = [kindDe, p.ds100 && 'DS100 ' + p.ds100, p.uic && 'UIC ' + p.uic, p.operator,
       p.zustand && p.zustand !== 'in Betrieb' && p.zustand].filter(Boolean).join(' · ');
+    felder = felderZeilen([
+      ['Art', kindDe !== 'Betriebsstelle' ? kindDe : ''],
+      ['DS100', p.ds100], ['UIC', p.uic],
+      ['Zustand', p.zustand && p.zustand !== 'in Betrieb' ? ZUSTAND_LANG[p.zustand] || p.zustand : ''],
+      ['Strecke', (p.strecken || []).map(s => `${s.nr}${s.km != null ? ' · km ' + fmtKm(s.km) : ''}`).join('\n')]
+    ]);
   } else if (p.quality === 'ort') {
     title = p.name;
     sub = p.sub || 'Ort aus OpenStreetMap';
@@ -13550,18 +13850,20 @@ function renderBottom() {
     }
     if (p.anlage) {
       const a = p.anlage;
-      /* „Länge" ist die des Bauwerks, nicht die Spanne entlang des Gleises — ein
-       * Überwerfungsbauwerk an 5100 kreuzt auf 104 m Gleis und ist 430 m lang.
-       * Ohne das Wort davor läse sich das als Widerspruch. */
-      const bereich = a.von != null
-        ? `km ${fmtKm(Math.min(a.von, a.bis))}–${fmtKm(Math.max(a.von, a.bis))}` +
-          (a.laenge ? ` · Bauwerk ${nfM.format(a.laenge)} m lang` : '')
-        : '';
+      /* Geordnet als Felder statt einer langen orangen Zeile (03.12.2026). „Länge" ist die des Bauwerks,
+       * nicht die Spanne entlang des Gleises — ein Überwerfungsbauwerk an 5100 kreuzt auf 104 m Gleis und
+       * ist 430 m lang; deshalb stehen Kilometer und Bauwerkslänge in getrennten Feldern. */
       // Manche Bahnübergänge heißen nur nach ihrem Kilometer („42.184", „km 173,113") — der steht schon im Titel
-      const bez = /^(km\s*)?[\d.,+\s]+$/i.test(a.bez || '') ? '' : a.bez;
-      warn = `<p class="bb-note"><strong>${esc(a.art)}</strong>` +
-        [bez, bereich, a.kreuzung, ...(a.details || [])].filter(Boolean).map(t => ' · ' + esc(t)).join('') +
-        `</p>` + warn;
+      const bez = /^(km\s*)?[\d.,+\s]+$/i.test(a.bez || '') ? '' : (a.bez || '').replace(/\s+/g, ' ').trim();
+      felder = felderZeilen([
+        ['Name', bez],
+        ['Kilometer', a.von != null && Math.abs(a.von - a.bis) >= 0.0005
+          ? `${fmtKm(Math.min(a.von, a.bis))} – ${fmtKm(Math.max(a.von, a.bis))}` : ''],
+        ['Bauwerk', a.laenge ? `${nfM.format(a.laenge)} m lang` : ''],
+        ['Kreuzung', a.kreuzung],
+        ['Sicherung', a.sicherung], ['Straße', a.strasse],
+        ...(a.details || []).map(t => ['', t])        // ältere Form (Bahnübergang bis 03.12.2026)
+      ]);
     }
     if (p.tipp && p.daneben && p.daneben.length && p.daneben[0].dist - p.offset < 15) {
       warn += `<p class="bb-note">Gleich daneben liegt Strecke ${esc(p.daneben[0].ref)} ` +
@@ -13727,8 +14029,9 @@ function renderBottom() {
     ${reiheAus}
     <div class="bb-head">
       <p class="bb-title">${esc(title)}</p>
-      <span class="tag ${tag.cls}">${esc(tag.text)}</span>
+      <span class="bb-tags">${artTag}${tag ? `<span class="tag ${tag.cls}">${esc(tag.text)}</span>` : ''}</span>
     </div>
+    ${felder}
     ${hoeheZeile(p.lat, p.lon)}
     ${warn}
     ${refine}
@@ -14092,6 +14395,10 @@ function routeStoppDazu() {
 }
 
 function routeStoppWeg(i) {
+  /* Erst den Fokus lösen: Solange ein Feld im Kopf den Fokus hat, zeichnet routeKopfZeichnen
+   * nicht neu — ein gerade angelegter, noch leerer Stopp ließ sich so nicht entfernen. */
+  const f = document.activeElement;
+  if (f && f.blur && $('#routeKopf').contains(f)) f.blur();
   const s = routeStopps[i];
   routeStopps.splice(i, 1);
   routeStoppWahl = -1;
@@ -14341,8 +14648,8 @@ function routeLeiste() {
       rest >= 10 && (e.rueck ? `zu Fuß zur Straße ${messText(rest)}` : `zu Fuß noch ${messText(rest)}`)].filter(Boolean).join(' · '));
   }
   if (routeFehler) notizen.push({ warn: routeFehler });
-  else if (routeStopps[routeStoppWahl]) notizen.push(`Auf die Karte tippen, um ${routeStopps.length > 1 ? `Stopp ${routeStoppWahl + 1}` : 'den Stopp'} zu setzen.`);
-  else if (routeKarteWahl) notizen.push(`Auf die Karte tippen, um ${routeRueck ? 'das Ziel' : 'den Start'} zu setzen.`);
+  // „Auf die Karte tippen …“ steht dann schon im Feld oben — unten nicht noch einmal (03.12.2026)
+  else if (routeStopps[routeStoppWahl] || routeKarteWahl) { /* nichts */ }
   else if (!routeStart) notizen.push(routeWartetAufOrt ? 'Standort wird bestimmt …' : `${routeWort()} oben eingeben oder auf die Karte tippen.`);
   else if (!e) notizen.push('Route wird gerechnet …');
 
@@ -14612,7 +14919,9 @@ function showStatus(msg) {
   updateBH();
 }
 
-function showError(msg) {
+/** selbstZuMs: die Meldung geht nach so vielen ms von selbst — nur, wenn bis dahin
+ *  nichts anderes in der Leiste steht (03.12.2026, für „keine Strecke“ nach einem Tipp). */
+function showError(msg, selbstZuMs = 0) {
   const b = $('#bottom');
   delete b.dataset.art;
   leisteZu(false);
@@ -14623,6 +14932,10 @@ function showError(msg) {
     <p class="bb-err">${esc(msg)}</p>`;
   bindBottom();
   updateBH();
+  if (selbstZuMs > 0) {
+    const p = b.querySelector('.bb-err');
+    setTimeout(() => { if (p.isConnected && !b.hidden) closeBottom(); }, selbstZuMs);
+  }
 }
 
 /** Anzeige wegdrücken — vor allem für den versehentlichen Tipp auf die Karte. */
@@ -15215,6 +15528,11 @@ const LIVE_SUCH_WEG = 30;
 
 let liveKm = null;        // { ref, km, punkt } oder null
 let liveGrund = '';       // kurz, warum gerade kein Kilometer steht
+/* „keine Strecke in Reichweite“ und Verwandte stehen nur MELDUNG_KURZ_MS in der Zeile
+ * (03.12.2026, so gewünscht); gerechnet wird weiter, ein gefundener km erscheint wieder. */
+const MELDUNG_KURZ_MS = 5000;
+let liveGrundSeit = { text: '', t: 0 };
+let liveGrundUhr = 0;
 let liveRef = '';         // die klebende Strecke
 let liveSteine = null;    // { ref, lat, lon, umkreis, sorted } aus den Kacheln
 let liveVon = null;       // Standort und Strecke der letzten Rechnung
@@ -15451,6 +15769,18 @@ function liveKmFest() {
  * sie schon als Kreis um den blauen Punkt, und beim ersten Fix steht sie im
  * Hinweis. Als Zahl erscheint sie nur beim Kilometer, der von ihr abhängt.
  * Vorher stand beim bloßen Verfolgen eine volle Zeile mit nichts als „±8 m". */
+/** Steht der Grund ohne km noch in seinen ersten Sekunden? „wird gerechnet“ immer. */
+function liveGrundZeigen() {
+  const text = liveGrund || 'wird gerechnet …';
+  if (text === 'wird gerechnet …') { liveGrundSeit = { text: '', t: 0 }; return true; }
+  if (liveGrundSeit.text !== text) {
+    liveGrundSeit = { text, t: Date.now() };
+    clearTimeout(liveGrundUhr);
+    liveGrundUhr = setTimeout(liveLeiste, MELDUNG_KURZ_MS + 50);
+  }
+  return Date.now() - liveGrundSeit.t < MELDUNG_KURZ_MS;
+}
+
 function liveLeiste() {
   const el = $('#live');
   if (!el) return;
@@ -15462,12 +15792,13 @@ function liveLeiste() {
    * Teilen zur Verfügung stehen wie bei jedem anderen Punkt. */
   const gps = `GPS ±${nfM.format(ortLetzt.genau)} m`;
   const stuecke = [];
+  if (liveKm) liveGrundSeit = { text: '', t: 0 };      // geht er wieder verloren, steht die Meldung erneut 5 s
   if (liveKm) {
     const quer = liveKm.punkt.offset > 20 ? ` · ${nfM.format(liveKm.punkt.offset)} m querab` : '';
     stuecke.push(`<button type="button" class="live-teil live-km" data-livekm ` +
       `title="Kilometer festhalten"><b>km ${esc(fmtKm(liveKm.km))}</b>` +
       `<small>Strecke ${esc(liveKm.ref)}${esc(quer)} · ${esc(gps)}</small></button>`);
-  } else if (liveKmAn) {
+  } else if (liveKmAn && liveGrundZeigen()) {
     stuecke.push(`<button type="button" class="live-teil live-km live-km-aus" data-livekm ` +
       `title="Kilometer hier bestimmen"><b>km —</b>` +
       `<small>${esc(liveGrund || 'wird gerechnet …')}</small></button>`);
@@ -16503,6 +16834,13 @@ function schieneWaehlen(sec) {
   // Wartet Laser noch auf den Tipp in die Karte, gilt das Weiterklicken als Abbruch —
   // sonst bliebe Laser markiert, obwohl man längst woanders ist
   if (laserAn && !laserHatWahl() && !laserLaedt) laserEnde();
+  /* Ebenso Profil und Mappe (03.12.2026, so gewünscht): Wer in einen Menüabschnitt wechselt (Karte, Wetter …),
+   * beendet sie, statt sie getönt im Hintergrund weiterlaufen zu lassen. Die Suche beendet sie erst mit einem
+   * neuen Ergebnis (renderBottom). */
+  if (sec !== 'suche') {
+    if (profModus) profEnde();
+    if (mappeOffen) mappeEnde();
+  }
   const sh = $('#sheet'), zu = document.body.classList.contains('leiste-zu');
   const gewaehlt = sh.hidden ? sec === 'suche' && !werkzeugInLeiste() : sh.dataset.nur === sec;
   if (!zu && gewaehlt) { leisteZu(true); return; }
@@ -16613,9 +16951,9 @@ const SCHNELL = [
   { id: 'laser', name: 'Laserpunkte', el: '#mapLaserBtn' },
   { id: 'radar', name: 'Regenradar', ik: 'radar', an: () => auflageGewaehlt('radar'), tun: () => toggleOverlay('radar') },
   { id: 'cam', name: 'Webcams', ik: 'kamera', an: () => auflageGewaehlt('cam'), tun: () => toggleOverlay('cam') },
-  { id: 'ifg', name: 'DB-Netz', ik: 'kreuz', an: () => auflageGewaehlt('ifg'), tun: () => toggleOverlay('ifg') },
+  { id: 'ifg', name: 'DB-Netz', ik: 'gleis', an: () => auflageGewaehlt('ifg'), tun: () => toggleOverlay('ifg') },
   // Kartenstil (so gewünscht): klappt links daneben runde Vorschauen der vier Grundkarten auf
-  { id: 'stil', name: 'Kartenstil', ik: 'ebenen', tun: () => kartenstilAuf() }
+  { id: 'stil', name: 'Kartenstil', ik: 'karte', tun: () => kartenstilAuf() }
 ];
 const SCHNELL_MAX = 5;
 
@@ -16647,19 +16985,34 @@ function kartenstilAuf(auf = null) {
   if (auf == null) auf = w.hidden;
   w.hidden = !auf;
   if (k) k.setAttribute('aria-expanded', String(auf));
-  for (const u of kartenstilUrls) URL.revokeObjectURL(u);
-  kartenstilUrls = [];
-  if (!auf) return;
+  if (!auf) { for (const u of kartenstilUrls.splice(0)) URL.revokeObjectURL(u); return; }
   // Unterkante an die des Knopfs, links daneben
   if (k) {
     const r = k.getBoundingClientRect();
     w.style.bottom = `${Math.round(window.innerHeight - r.bottom)}px`;
     w.style.right = `${Math.round(window.innerWidth - r.left + 8)}px`;
   }
+  w.innerHTML = KARTENSTILE.map(([id, name]) => `<button type="button" role="menuitemradio" data-stil-wahl="${id}"
+      aria-checked="${(prefs.base || 'osm') === id}" class="${(prefs.base || 'osm') === id ? 'is-on' : ''}">
+      <span class="stil-kreis stil-${id}"></span>
+      <span class="stil-name">${name}</span></button>`).join('');
+  stilVorschau(w, 'stilWahl', kartenstilUrls, () => !w.hidden);
+}
+
+/** Vorschaukreise füllen und nicht verfügbare Karten ausblenden — für die Kartenstil-Wahl (Schnellzugriff) und
+ *  die Grundkarte unter Einstellungen → Karte (03.12.2026). Knöpfe in box tragen die Kennung in data-…
+ *  (feld = Name im dataset), die Kreise .stil-osm/-dark/-dop/-relief. urls sammelt die Blob-Adressen zum
+ *  Freigeben, gilt() sagt, ob die Wahl noch zu sehen ist. */
+function stilVorschau(box, feld, urls, gilt) {
+  for (const u of urls.splice(0)) URL.revokeObjectURL(u);
   const c = map.getCenter(), z = Math.max(5, Math.min(17, Math.round(map.getZoom()) - 1));
   const n = 2 ** z, x = Math.floor((c.lng + 180) / 360 * n);
   const y = Math.floor((1 - Math.asinh(Math.tan(c.lat * Math.PI / 180)) / Math.PI) / 2 * n);
   const osm = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+  for (const art of ['osm', 'dark']) {
+    const kreis = box.querySelector(`.stil-${art}`);
+    if (kreis) kreis.innerHTML = `<img src="${osm}" alt="" referrerpolicy="no-referrer">`;
+  }
   /* Nur, was es an der Kartenmitte gibt (03.12.2026: in Sachsen stand Relief als grauer Kreis da) — nach den
    * Landesgrenzen (laender-grenzen.json; die groben Rahmen reichten für Tschechien bis über Dresden). Sind die
    * Grenzen noch nicht geladen, erst alles, dann wird nachgeräumt. Die gewählte Karte bleibt immer stehen. */
@@ -16667,24 +17020,30 @@ function kartenstilAuf(auf = null) {
   const aufraeumen = g => {
     const [e, n] = utm32Hin(c.lat, c.lng), land = Object.keys(g).find(l => landEnthaelt(g[l], e, n));
     const da = id => id === (prefs.base || 'osm') || (id === 'relief' ? RELIEF_LAENDER.includes(land)
-      : id === 'dop' ? (DE.includes(land) || land === 'cz') : true);
-    w.querySelectorAll('[data-stil-wahl]').forEach(b => { b.hidden = !da(b.dataset.stilWahl); });
+      : id === 'dop' ? (DE.includes(land) || land === 'cz' || land === 'at') : true);
+    box.querySelectorAll('button').forEach(b => { if (b.dataset[feld]) b.hidden = !da(b.dataset[feld]); });
   };
-  w.innerHTML = KARTENSTILE.map(([id, name]) => `<button type="button" role="menuitemradio" data-stil-wahl="${id}"
-      aria-checked="${(prefs.base || 'osm') === id}" class="${(prefs.base || 'osm') === id ? 'is-on' : ''}">
-      <span class="stil-kreis stil-${id}">${id === 'osm' || id === 'dark' ? `<img src="${osm}" alt="" referrerpolicy="no-referrer">` : ''}</span>
-      <span class="stil-name">${name}</span></button>`).join('');
-  laenderGrenzenHolen().then(g => { if (!w.hidden) aufraeumen(g); }).catch(() => { /* dann bleiben alle stehen */ });
+  laenderGrenzenHolen().then(g => { if (gilt()) aufraeumen(g); }).catch(() => { /* dann bleiben alle stehen */ });
   for (const art of ['dop', 'relief']) {
+    const kreis = box.querySelector(`.stil-${art}`);
+    if (kreis) kreis.innerHTML = '';
     dopKachel(art, z, x, y).then(blob => {
-      if (w.hidden || !blob) return;
+      if (!gilt() || !blob) return;
       const u = URL.createObjectURL(blob);
-      kartenstilUrls.push(u);
-      const kreis = w.querySelector(`.stil-${art}`);
+      urls.push(u);
       if (kreis) kreis.innerHTML = `<img src="${u}" alt="">`;
     }).catch(() => { /* außerhalb: grauer Kreis */ });
   }
 }
+
+/* Grundkarte unter Einstellungen → Karte: beim Aufklappen und nach jedem Verschieben, solange offen */
+const grundUrls = [];
+function grundVorschau() {
+  const box = $('#grundWahl'), sec = box && box.closest('details');
+  if (!box || !sec || !sec.open || $('#sheet').hidden) return;
+  stilVorschau(box, 'base', grundUrls, () => sec.open && !$('#sheet').hidden);
+}
+
 /** Gewählte Knöpfe von unten nach oben, in der Reihenfolge aus den Einstellungen */
 function schnellWahl() {
   // 'dop' hieß der Knopf kurz vor dem Kartenstil (03.12.2026, nur lokal) — wird zu 'stil'
@@ -17347,6 +17706,11 @@ function bind() {
   on('#km', 'focus', closeSuggest);
   on('#km', 'input', felderAufQ);
 
+  // Vorschaukreise der Grundkarte: beim Aufklappen von „Karte“ und nach dem Verschieben, solange offen
+  const karteSec = document.querySelector('#sheet details[data-sec="karte"]');
+  if (karteSec) karteSec.addEventListener('toggle', grundVorschau);
+  map.on('moveend', grundVorschau);
+  map.on('zoomend', anlageNachZoom);
   document.querySelectorAll('[data-base]').forEach(b => {
     if (b.id !== 'reliefBtn') b.addEventListener('click', () => setBase(b.dataset.base));   // Relief: reliefKnopfBinden
   });
@@ -17493,9 +17857,9 @@ function bind() {
   window.addEventListener('drop', ev => {
     if (!zieht(ev)) return;
     ev.preventDefault();      // sonst öffnet der Browser die Datei und die App ist weg
-    const dateien = [...ev.dataTransfer.files].filter(f => /\.(kml|kmz|gpx|dxf|dwg)$/i.test(f.name));
+    const dateien = [...ev.dataTransfer.files].filter(f => /\.(kml|kmz|gpx|dxf|dwg|csv|txt)$/i.test(f.name));
     if (dateien.length) kmlOeffnen(dateien);
-    else toast('Nur KML-, KMZ-, GPX- und DXF-Dateien.');
+    else toast('Nur KML-, KMZ-, GPX-, CSV-, DXF- und DWG-Dateien.');
   });
 
   // WMS: Adresse und Layer merken, Zugangsdaten bleiben beim Browser

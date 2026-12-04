@@ -672,6 +672,26 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (`baumKlassen: []`), Rauschen startet aus. Land je Kachel nach `laender-grenzen.json` (`laserLandVon`) — NRW schickt für
   Kacheln außerhalb ein 404 **ohne** CORS-Kopf, der Browser sähe nur einen Netzfehler. Neues Land: Eintrag in
   `LASER_LAENDER`, Klassen nach der Produktbeschreibung prüfen, nicht raten.
+- **Sammelrunde v187** (04.12.2026, 16 Wünsche, so gewünscht):
+  - Suchleiste: feine Linie zwischen Strecke und Kilometer (`.field + .field::before`) statt Schatten.
+  - Grundkarte als runde Vorschauen (`#grundWahl`, `grundVorschau` über `stilVorschau` wie `kartenstilAuf`), nur
+    was es an der Mitte gibt; Relief behält den langen Druck. Menüreihenfolge: … Lokale Dateien, Schnellzugriff,
+    Eigener Layer, Erscheinungsbild, Hinweise. „KML“ heißt jetzt „Lokale Dateien“ (Leiste: „Dateien“).
+  - „Keine Strecke in Reichweite“ verschwindet nach `MELDUNG_KURZ_MS` (5 s), auch im Live-Modus (`liveGrundZeigen`).
+  - Gewählte Anlage: die Signatur selbst leuchtet (`anlageMarke`, `.anlage-marke`), kein Pin; Art-Abzeichen in
+    festen Farben (`.tag.art-*`), Felder als `dl.bb-felder`; ±6 m und Art in `.bb-tags`, damit nichts allein umbricht.
+    Brücken wachsen ab Zoom 17 auf ihre wahre Länge (`ifgMeterJePixel`, mindestens 14 px). EBR steht bei InfraGO nur
+    als Freitext in „Bezeichnung“ — kein eigenes Feld.
+  - Wechsel in der Leiste auf eine andere Rubrik beendet Profil und Mappe (`schieneWaehlen`).
+  - Laser-Auswahl: Ecken ziehen ändert die Größe (`laserGriffe`, `laserEckeZiehen`; Rechteck mind. 5 m, Rahmen in
+    Reglerschritten). Limitbox: Griffe ohne Kreis, nur Symbol mit Schatten; im Bild zu nahe Griffe rücken
+    auseinander (je Achse, dann alle Paare < 40 px), gezogen wird relativ zum Greifpunkt (`boxAchsT`, `t0`).
+  - Route: leere Stopps löschbar, kein „auf die Karte tippen“ unten mehr.
+  - Dunkle Karte: Hintergrund `DUNKEL_GRUND` (#050505), keine weißen Flächen beim Laden.
+  - Höhen-Tooltip nennt nur das Land des Punkts (`dgmLand`, `DGM_LAENDER`).
+  - CSV-Import (`csvParse`): Kopf und Trenner erkannt, Dezimalkomma, R/H nach Plausibilität; GK fragt das System
+    (DHDN Zone 4 vorgewählt), UTM ohne Frage; Ordner nach Code-Spalte. Android „Öffnen mit“ für CSV braucht noch
+    eine neue APK.
 - **Schnellzugriff** (v183, 03.12.2026, so gewünscht): Einstellungen, letzter Abschnitt `data-sec="schnell"`. `SCHNELL` in
   app.js (loc, mess, laser = feste Knöpfe aus index.html; radar, cam, ifg, stil = `.mapkreis` aus `schnellBauen`),
   `prefs.schnell` von unten nach oben, höchstens 5. Platz per `--platz` (`body :is(...)`, sonst gewann die spätere
