@@ -684,8 +684,13 @@ und Messwerte in der README (*Laserpunkte in 3D*).
     als Freitext in „Bezeichnung“ — kein eigenes Feld.
   - Wechsel in der Leiste auf eine andere Rubrik beendet Profil und Mappe (`schieneWaehlen`).
   - Laser-Auswahl: Ecken ziehen ändert die Größe (`laserGriffe`, `laserEckeZiehen`; Rechteck mind. 5 m, Rahmen in
-    Reglerschritten). Limitbox: Griffe ohne Kreis, nur Symbol mit Schatten; im Bild zu nahe Griffe rücken
-    auseinander (je Achse, dann alle Paare < 40 px), gezogen wird relativ zum Greifpunkt (`boxAchsT`, `t0`).
+    Reglerschritten). Limitbox: gezogen wird relativ zum Greifpunkt (`boxAchsT`, `t0`).
+- **Limitbox mit 3D-Pfeilen** (v188, 04.12.2026, so gewünscht: „statisch an der Box“): Seiten- und Höhengriffe sind
+  three.js-Pfeile (`pfeileSetzen`, `pfeilGruppe` mit `scale.z = 1/ueber`), die aus der Mitte jeder Fläche nach außen
+  zeigen, auf dem Schirm `PFEIL_PX` lang, weiß mit dunklem Rand, gezogen blau. Drehen: waagrechter Ring um den
+  Fuß des Hochpfeils (`ringGriff`, Treffer über abgetastete Ringlinie `ringPx`, Drehebene = Deckfläche).
+  Verschieben bleibt das Kreuz in der Mitte (HTML). Knopf heißt „Pfeile“. Abgelehnt: runde Knöpfe um die Pfeile
+  und im Bild auseinandergeschobene Symbole (v187) — wirkten losgelöst von der Box.
   - Route: leere Stopps löschbar, kein „auf die Karte tippen“ unten mehr.
   - Dunkle Karte: Hintergrund `DUNKEL_GRUND` (#050505), keine weißen Flächen beim Laden.
   - Höhen-Tooltip nennt nur das Land des Punkts (`dgmLand`, `DGM_LAENDER`).
