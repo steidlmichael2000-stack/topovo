@@ -74,12 +74,22 @@
   nicht an mich übermittelt.</p>
 
   <h3>Speicher auf deinem Gerät</h3>
-  <p>Topovo legt im Browser ab: Einstellungen und zuletzt gesuchte Strecken (localStorage),
-  importierte KML-Dateien und geladene Geländekacheln (IndexedDB), Laserkacheln, die du selbst
-  „offline speicherst“ (Dateisystem des Browsers), sowie die App-Dateien und
-  Kartenkacheln für den Offline-Betrieb (Service Worker). Das ist für die Funktion nötig, die du
+  <p>Topovo legt im Browser ab: Einstellungen, zuletzt gesuchte Strecken und den zuletzt gezeigten
+  Kartenausschnitt (localStorage), importierte Dateien (KML, KMZ, GPX, DXF, DWG, CSV) und geladene
+  Geländekacheln (IndexedDB), Laserkacheln, die du selbst „offline speicherst“ (Dateisystem des
+  Browsers), sowie die App-Dateien und Kartenkacheln für den Offline-Betrieb (Service Worker). Die
+  Android-App behält zusätzlich Kopien geladener Laserkacheln in ihrem Cache-Ordner (höchstens 2 GB,
+  älteste zuerst gelöscht). Das ist für die Funktion nötig, die du
   aufrufst (§ 25 Abs. 2 Nr. 2 TDDDG), und verlässt das Gerät nicht. Löschen kannst du alles über
   die Website-Daten in den Einstellungen deines Browsers bzw. durch Deinstallieren der App.</p>
+
+  <h3>Standort</h3>
+  <p>Deinen Standort fragt Topovo erst ab, wenn du ihn anforderst (Standortknopf, Abstecken, Live,
+  Standort in der 3D-Ansicht), und erst nach deiner Erlaubnis im Browser bzw. in Android. Die Position
+  wird auf dem Gerät verarbeitet und nicht an mich übermittelt. Für Anzeigen rund um den Standort lädt
+  die App Karten und Daten der Umgebung — die Dienste unten erfahren dabei den Kartenausschnitt bzw.
+  die Kachel, nicht die Position selbst. Die genaue Position geht nur hinaus, wenn du eine Route ab
+  „Mein Standort“ rechnen lässt (an Valhalla, siehe unten).</p>
 
   <h3>Hosting</h3>
   <p>Die App liegt auf <strong>GitHub Pages</strong> (GitHub, Inc., USA). Beim Abruf verarbeitet
@@ -97,12 +107,12 @@
     Karte, Straßen, Ortsnamen), OpenRailwayMap (Bahn-Layer).</li>
     <li><strong>Amtliche Geodaten:</strong> Bayerische Vermessungsverwaltung und Landesamt für
     Geoinformation und Landentwicklung Baden-Württemberg (Orthophotos, Relief, Flurstücke,
-    Festpunkte, Höhen, Gebäude) sowie für das Orthophoto DOP20 die Vermessungsverwaltungen der
+    Festpunkte, Höhen, Gebäude, in Bayern auch Bäume und Wald aus der Vektor-Webkarte) sowie für das Orthophoto DOP20 die Vermessungsverwaltungen der
     übrigen Länder, Geobasis NRW (Höhen, Laserpunkte, Gebäude, Flurstücke), die Landesvermessung
     Brandenburg LGB (Laserpunkte, Flurstücke), das Landesamt GeoSN (Gelände- und Oberflächenmodell, Gebäude Sachsen), das tschechische Vermessungsamt ČÚZK (Orthophoto,
     Relief, Katasterkarte, Höhen) und basemap.at (Österreich: Orthophoto, Relief), jeweils nur für
     den gezeigten Kartenausschnitt, die angetippte Stelle bzw. den gewählten Laserausschnitt.</li>
-    <li><strong>Über einen Vermittler (Höhen, Gebäude, Laserpunkte Bayern, Gelände, Oberfläche und Gebäude Sachsen, Luftbild Sachsen-Anhalt):</strong>
+    <li><strong>Über einen Vermittler (Höhen, Gebäude, Laserpunkte Bayern, Gelände und Oberfläche Baden-Württemberg und Sachsen, Gebäude Sachsen, Luftbild Sachsen-Anhalt, Webcams):</strong>
     Weil manche Server der Vermessungsverwaltungen keine Abrufe aus fremden Web-Apps zulassen, laufen diese Anfragen über
     einen kleinen Cloudflare Worker (Cloudflare, Inc., USA). Der Worker reicht sie nur weiter und
     speichert selbst nichts.</li>
@@ -114,9 +124,10 @@
     <li><strong>Wetter:</strong> Open-Meteo, mit der Koordinate des Punkts.</li>
     <li><strong>Webcams:</strong> Windy.com (Windyty, SE, Tschechien) über den genannten Cloudflare
     Worker, mit der Koordinate auf rund 1 km gerundet; die Vorschaubilder lädt dein Browser danach
-    direkt von Windy — nur wenn du den Abschnitt Wetter öffnest.</li>
-    <li><strong>Regenradar:</strong> Deutscher Wetterdienst.</li>
-    <li><strong>Eigener WMS-Layer:</strong> der Dienst, dessen Adresse du selbst einträgst.</li>
+    direkt von Windy, den Zeitraffer-Player bettet die App von webcams.windy.com ein — nur wenn du
+    den Abschnitt Wetter öffnest, die Auflage Webcams einschaltest bzw. eine Kamera antippst.</li>
+    <li><strong>Regenradar und Regenvorhersage:</strong> Deutscher Wetterdienst.</li>
+    <li><strong>Eigener Layer (WMS, WMTS, XYZ, TileJSON):</strong> der Dienst, dessen Adresse du selbst einträgst.</li>
   </ul>
   <p>Rechtsgrundlage ist Art. 6 Abs. 1 lit. f DSGVO: Ohne diese Abrufe kann die App Karten,
   Höhen und Suchergebnisse nicht anzeigen. Bei GitHub und Cloudflare können Daten in die
