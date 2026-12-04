@@ -9226,6 +9226,20 @@ const laserLandVon = k => {
   const punkte = [[500, 500], [1, 1], [999, 1], [1, 999], [999, 999], [500, 1], [500, 999], [1, 500], [999, 500]].map(([de, dn]) => in32(de, dn));
   return Object.keys(LASER_LAENDER).find(l => passt(l) && punkte.some(([pe, pn]) => laserImLand(l, pe, pn))) || null;
 };
+/** Die Grenzen sind da: was vorher nach den groben Rahmen eingeordnet wurde, neu einordnen. Bayerns Rahmen
+ * reicht bis 8,97° Ost, also über halb Baden-Württemberg — eine Kachel bei Stuttgart galt bis dahin als
+ * bayerisch, die BVV meldete 404 und sie blieb als „gibt es nicht“ stehen (04.12.2026 bemerkt). */
+function laserGrenzenDa(g) {
+  if (laserGrenzen || !g) return;
+  laserGrenzen = g;
+  laserAdressen.clear();
+  for (const [k, v] of laserGroessen) {
+    // Vorher gefragte Kacheln außerhalb (Netzfehler, −1) gelten jetzt als „gibt es nicht“
+    if (!laserLandVon(k)) { if (v === -1) laserGroessen.set(k, 0); }
+    else if (laserErsatzKachel(k)) laserGroessen.set(k, -3);
+    else if (v === 0 || v === null) laserGroessen.delete(k);    // vielleicht im falschen Land gefragt: neu fragen
+  }
+}
 let laserAn = false;
 let laserRadarVorher = false;    // war das Regenradar an, als die Laserpunkte begannen?
 let laserStelle = null;      // { e, n } — Mitte des Rahmens in UTM32
@@ -9317,9 +9331,7 @@ function laserStart() {
   if (laserRadarVorher) toggleOverlay('radar');
   laserAn = true;
   if (!laserGrenzen) laenderGrenzenHolen().then(g => {
-    laserGrenzen = g;
-    // Vorher gefragte Kacheln außerhalb (Netzfehler, −1) gelten jetzt als „gibt es nicht“
-    for (const [k, v] of laserGroessen) if (v === -1 && !laserLandVon(k)) laserGroessen.set(k, 0);
+    laserGrenzenDa(g);
     if (laserAn && !laserLaedt) laserNeuGewaehlt();
   }).catch(() => {});
   laserStelle = null;
@@ -10128,8 +10140,9 @@ function laserGroessenHolen() {
     laserGroessen.set(k, null);
     laserAdresse(k)
       .then(url => fetch(url, { method: 'HEAD' }))
-      .then(r => laserGroessen.set(k, r.ok ? Number(r.headers.get('Content-Length')) || -1 : r.status === 404 ? 0 : -1))
-      .catch(() => laserGroessen.set(k, -1))
+      // Nur eintragen, wenn inzwischen nicht neu eingeordnet (Grenzen kamen während der Abfrage, laserGrenzenDa)
+      .then(r => { if (laserGroessen.get(k) === null) laserGroessen.set(k, r.ok ? Number(r.headers.get('Content-Length')) || -1 : r.status === 404 ? 0 : -1); })
+      .catch(() => { if (laserGroessen.get(k) === null) laserGroessen.set(k, -1); })
       .then(() => { if (laserAn && !laserLaedt) laserLeiste(); });
   }
 }
@@ -10304,6 +10317,12 @@ async function laserLaden(auswahl = null) {
   // Nur eine echte Auswahl aus der Limitbox zählt (v126 verlor sonst den Klick als „auswahl“: am Handy passierte nichts)
   if (!auswahl || !Array.isArray(auswahl.umriss)) auswahl = null;
   if (!laserHatWahl() || laserLaedt) return;
+  // „3D“ am Suchergebnis kommt gleich nach dem Start: erst die Landesgrenzen abwarten, sonst greifen die groben Rahmen
+  if (!laserGrenzen) {
+    try { laserGrenzenDa(await laenderGrenzenHolen()); } catch (e) { /* dann eben nach den Rahmen */ }
+    if (!laserAn || !laserHatWahl() || laserLaedt) return;
+    laserGroessenHolen();
+  }
   const namen = (auswahl ? laserUmrissKacheln(auswahl.umriss).filter(k => laserKacheln().includes(k)) : laserKacheln())
     .filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k));
   if (!namen.length || namen.length > LASER_KACHELN_MAX || laserZuWeit(namen)) return;

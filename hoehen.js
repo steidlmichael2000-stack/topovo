@@ -280,8 +280,8 @@ async function tiffKopf(lies, anfang, soll = 25832) {
     throw new Error(`Höhendaten: unerwartetes Format (${k.bits} bit, Typ ${k.format}, ${k.ebenen} Kanäle)`);
   }
   if (k.kompression !== 1 && k.kompression !== 5) throw new Error(`Höhendaten: Kompression ${k.kompression} wird nicht gelesen`);
-  // 3: Gleitkomma-Prädiktor, so liegt das DOM1 des LGL vor
-  if (k.praediktor !== 1 && k.praediktor !== 3) throw new Error(`Höhendaten: Prädiktor ${k.praediktor} wird nicht gelesen`);
+  // 3: Gleitkomma-Prädiktor, so liegt das DOM1 des LGL vor; 2: waagrecht, einzelne LGL-Kacheln (Stuttgart)
+  if (k.praediktor !== 1 && k.praediktor !== 2 && k.praediktor !== 3) throw new Error(`Höhendaten: Prädiktor ${k.praediktor} wird nicht gelesen`);
   if (!k.skala || !k.tie || !k.offsets || !k.laengen) throw new Error('Höhendaten: Georeferenz oder Blocktabelle fehlt');
 
   /* GeoKeys: Raster als Fläche (Tiepunkt an der Pixelecke) oder als Punkt
@@ -808,6 +808,13 @@ function blockEntpacken(kopf, roh, i) {
       let t = bytes[p]; bytes[p] = bytes[p + 3]; bytes[p + 3] = t;
       t = bytes[p + 1]; bytes[p + 1] = bytes[p + 2]; bytes[p + 2] = t;
     }
+  }
+  if (kopf.praediktor === 2) {
+    /* Waagrechter Prädiktor (TIFF 6.0, wie libtiff horAcc32): je Zeile jedes 32-bit-Wort als Differenz
+     * zum vorigen, als ganze Zahl gerechnet — auch bei Float32. Einige DGM1/DOM1-Kacheln des LGL
+     * (Stuttgart, 513_5402) liegen so vor (04.12.2026 bemerkt). Die Bytes sind hier schon little-endian. */
+    const u = new Uint32Array(bytes.buffer, bytes.byteOffset, soll / 4), w = kopf.bw;
+    for (let o = 0; o < u.length; o += w) for (let i = 1; i < w; i++) u[o + i] = (u[o + i] + u[o + i - 1]) >>> 0;
   }
   const werte = new Float32Array(bytes.buffer, bytes.byteOffset, soll / 4);
   if (!Number.isNaN(kopf.nodata)) for (let p = 0; p < werte.length; p++) if (werte[p] === kopf.nodata) werte[p] = NaN;
