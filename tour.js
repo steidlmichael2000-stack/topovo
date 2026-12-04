@@ -209,10 +209,10 @@ const TOUR_SCHRITTE = [
     nachher: () => closeSheet()
   },
   {
-    titel: 'Eigene Dateien und Abstecken',
-    text: 'KML-, KMZ-, GPX-, CSV-, DXF- und DWG-Dateien bleiben auf dem Gerät, auch ohne Netz. Ein Tipp auf einen ' +
-      'Punkt, dann „Abstecken“: Pfeil und Entfernung zeigen den Weg dorthin — auf Wunsch nach dem ' +
-      'Kompass des Handys.',
+    // Abstecken ist seit 04.12.2026 aus (AB_KML_AN in app.js) — kommt es zurück, den Text wieder ergänzen
+    titel: 'Eigene Dateien',
+    text: 'KML-, KMZ-, GPX-, CSV-, DXF- und DWG-Dateien bleiben auf dem Gerät, auch ohne Netz. Ein Tipp auf ein ' +
+      'Objekt zeigt seine Angaben — liegt eine Strecke nah genug, gleich mit Streckennummer und Kilometer.',
     ziel: () => tourSichtbar('#sheet [data-sec="kml"]'),
     vorher: () => tourAbschnitt('kml'),
     nachher: () => closeSheet()

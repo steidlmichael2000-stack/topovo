@@ -406,7 +406,10 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .schnell-zeile:not(.drin) .schnell-zeichen { color: var(--good, var(--accent)); }
 .schnell-griff { width: 14px; height: 10px; border-block: 2px solid var(--muted-2); position: relative; }
 .schnell-griff::after { content: ""; position: absolute; left: 0; right: 0; top: 2px; border-top: 2px solid var(--muted-2); }
-.schnell-zeile.zieht { box-shadow: var(--shadow); border-color: var(--accent); position: relative; z-index: 1; cursor: grabbing; }
+.schnell-zeile.zieht { box-shadow: var(--shadow); border-color: var(--accent); position: relative; z-index: 2; cursor: grabbing; }
+/* Beim Sortieren rutschen die anderen weich, die gezogene folgt dem Finger ohne Verzug (wie .rk-sortiert) */
+.schnell-gruppe.sortiert .schnell-zeile { transition: transform .15s var(--auf); position: relative; }
+.schnell-gruppe.sortiert .schnell-zeile.zieht { transition: none; }
 .schnell-leer { margin: 0 0 6px; }
 
 /* Kartenstil: Vorschaukreise links neben dem Knopf, Glas wie die Knöpfe */
@@ -563,6 +566,19 @@ button.schnell-zeichen:hover { background: color-mix(in srgb, var(--bad) 15%, tr
 .search { padding: 6px; }
 
 .qrow { display: flex; align-items: center; gap: 4px; }
+/* Menü offen am Handy: Überschrift statt Suche, der Menüknopf als × (wie der Routenkopf, der die Suche ersetzt) */
+.q-menue, .more .more-zu { display: none; }
+@media (max-width: 1009.98px) {
+  .menue-offen .qrow :is(#qGo, #q, #qClear) { display: none; }
+  .menue-offen .search .detail { display: none; }
+  .menue-offen .q-menue {
+    display: block; flex: 1 1 auto; margin: 0; padding: 11px 2px 11px 12px;
+    font-size: 1.06rem; font-weight: 500; color: var(--text);
+  }
+  .menue-offen .more .more-regler { display: none; }
+  .menue-offen .more .more-zu { display: block; }
+  .menue-offen .more.is-on { color: var(--muted); }
+}
 
 /* Die Lupe ist der Suchknopf. Sie sieht aus wie das Zeichen, das in jeder
    Suchzeile links steht -- und genau deshalb braucht es daneben keinen zweiten
@@ -1964,7 +1980,9 @@ input[type="range"] { min-width: 0; }
 /* Art als gefülltes Abzeichen — die Genauigkeit (±6 m) bleibt ein getöntes Schild daneben.
    Feste Töne mit weißer Schrift, in Hell und Dunkel gleich (ART_FARBE.hell in app.js). */
 /* Art und Genauigkeit brechen gemeinsam um, nicht einzeln */
-.bb-tags { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: baseline; }
+/* Mittig zur Titelzeile, nicht auf der Schriftlinie: auf der Grundlinie hing das kleinere Abzeichen mit seinem
+   Innenabstand sichtbar tiefer als der Titel (04.12.2026 bemerkt, Bad Staffelstein) */
+.bb-tags { display: inline-flex; gap: 6px; flex-wrap: nowrap; align-items: center; align-self: center; }
 .tag.art { color: #fff; border-color: transparent; font-weight: 600; }
 .tag.art-bs { background-color: #1761a3; }
 .tag.art-br { background-color: #6d4fb3; }

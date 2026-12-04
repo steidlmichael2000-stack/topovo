@@ -182,13 +182,17 @@
         <button id="qClear" class="qclear" type="button" aria-label="Eingabe löschen">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
+        <!-- Am Handy steht bei offenem Menü statt der Suche nur diese Überschrift (04.12.2026, so gewünscht:
+             in die Suche zu tippen ergab dort keinen Sinn). Der Knopf daneben wird dann zum ×. -->
+        <p class="q-menue" aria-hidden="true">Einstellungen</p>
         <!-- Drei Schieberegler mit runden Knöpfen (r 2,2). Jede Linie setzt am
              Knopf aus, statt unter ihm durchzulaufen — so bleibt der Knopf hohl. -->
         <button id="menuBtn" class="more" type="button" aria-label="Einstellungen" aria-expanded="false" aria-controls="sheet">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
+          <svg class="more-regler" viewBox="0 0 24 24" aria-hidden="true">
             <path d="M3 6.5h9.8M17.2 6.5H21M3 12h2.8M10.2 12H21M3 17.5h11.3M18.7 17.5H21"/>
             <circle cx="15" cy="6.5" r="2.2"/><circle cx="8" cy="12" r="2.2"/><circle cx="16.5" cy="17.5" r="2.2"/>
           </svg>
+          <svg class="more-zu" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
 

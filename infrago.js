@@ -435,7 +435,11 @@ function ifgStellen() {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         const zeilen = await r.json();
         const nach = new Map();
-        for (const [name, ds100, art, nr, km, lat, lon, zustand] of zeilen) {
+        /* Die Quelle füllt manche Namen mit Leerzeichen auf wie ein Feld fester Breite („Gambach      …      Üst“,
+         * 285 Stellen, auch DS100 wie „WG  G“). Auf der Karte fiel das nicht auf, im Suchfeld schon (04.12.2026). */
+        const glatt = t => String(t || '').replace(/\s+/g, ' ').trim();
+        for (let [name, ds100, art, nr, km, lat, lon, zustand] of zeilen) {
+          name = glatt(name); ds100 = glatt(ds100);
           const k = ds100 || `${name}|${lat.toFixed(3)}|${lon.toFixed(3)}`;
           let s = nach.get(k);
           if (!s) {
@@ -463,7 +467,7 @@ const ifgSuchform = s => String(s || '').toLowerCase()
 async function ifgStellenSuchen(text, max = 5) {
   const q = ifgSuchform(text);
   if (q.length < 2) return [];
-  const ds = String(text).trim().toUpperCase();
+  const ds = String(text).replace(/\s+/g, ' ').trim().toUpperCase();   // wie die DS100 in ifgStellen
   const woerter = q.split(' ');
   const liste = await ifgStellen();
   const bewertet = [];

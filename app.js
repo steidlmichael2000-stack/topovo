@@ -209,6 +209,7 @@ const $ = sel => document.querySelector(sel);
 const on = (sel, ev, fn) => { const el = $(sel); if (el) el.addEventListener(ev, fn); return el; };
 const setVal = (sel, v) => { const el = $(sel); if (el) el.value = v; };
 const nfKm = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 3 });
+const nfKm1 = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 const nfM = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 0 });
 const nfH = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 
@@ -3660,7 +3661,12 @@ let dopNichts = null;   // die durchsichtige Kachel für außerhalb aller Lände
  * sonst mit wachsender Pause (3 s, 6 s … höchstens 30 s). */
 const glFehlerQuellen = new Set();
 let kachelnNeuUhr = 0, kachelnVersuche = 0;
+/* Höchstens so viele Runden (3 + 6 + 12 + 24 s), dann Ruhe bis zum nächsten Schieben/Zoomen, „online“ oder Zurückkommen.
+ * Ohne Grenze lud das ganze Luftbild alle paar Sekunden neu, solange ein Dienst dauerhaft Fehler meldet (04.12.2026:
+ * LGL-DOP „Dataset not found“) — der Erfolg einer anderen Ebene setzte die Pause jedes Mal auf 3 s zurück. */
+const KACHELN_VERSUCHE_MAX = 4;
 function kachelnNeuSpaeter(ms) {
+  if (kachelnVersuche >= KACHELN_VERSUCHE_MAX) return;
   clearTimeout(kachelnNeuUhr);
   kachelnNeuUhr = setTimeout(kachelnNeu, ms ?? Math.min(30000, 3000 * 2 ** kachelnVersuche));
 }
@@ -3700,9 +3706,9 @@ if ((window.devicePixelRatio || 1) % 1) {
 }
 L.GridLayer.addInitHook(function () {
   this.on('tileerror', () => { this._fehler = true; kachelnNeuSpaeter(); });
-  // Erfolg setzt die Pause zurück, damit ein späterer Ausfall wieder schnell nachlädt
-  this.on('load', () => { if (!this._fehler) kachelnVersuche = 0; });
 });
+// Neue Runden nach eigenem Schieben oder Zoomen (nicht bei jedem moveend — Live folgt dem Standort im Sekundentakt)
+L.Map.addInitHook(function () { this.on('dragend zoomend', () => { kachelnVersuche = 0; }); });
 window.addEventListener('online', () => { kachelnVersuche = 0; kachelnNeuSpaeter(300); });
 /* War die App länger weg, kommen Kacheln, die dann noch laden, oft nie an (der Abruf hängt
  * im eingeschlafenen Netz, ohne Fehler). Nach ein paar Sekunden zeichnen solche Ebenen neu. */
@@ -6839,6 +6845,53 @@ function kmlDekodieren(buf) {
 
 /* -------- Zeichnen -------- */
 
+/* Abstecken von KML-Punkten vorerst aus (04.12.2026, so gewünscht: „klappt gar nicht gut“, unklar, ob es am
+ * Kompass liegt). Der Code bleibt; true holt den Knopf in der Sprechblase zurück (Tour-Text dann mit anpassen). */
+const AB_KML_AN = false;
+
+/** Strecke und Kilometer zu einem KML-Objekt nach InfraGO, ohne Netz: beim Punkt an ihm, bei Linie und Fläche
+ *  entlang der Kanten und an der angetippten Stelle. null, wenn keine Strecke in PUNKT_TOL liegt.
+ *  Gibt { ref, von, bis, dist, wo } — wo ist die Stelle, an der „Kilometer bestimmen“ dann rechnet. */
+async function kmlKmFinden(o, wo) {
+  const tipp = await ifgKmAn(wo[0], wo[1], PUNKT_TOL, [view.ref], 10).catch(() => null);
+  if (o.art === 'p') {
+    return tipp && { ref: tipp.ref, von: tipp.punkt.km, bis: tipp.punkt.km, dist: tipp.punkt.offset, wo };
+  }
+  /* Entlang der Kanten alle ~40 m, nicht nur an den Ecken: Eine Strecke quer durch ein großes Feld kommt keiner
+   * Ecke nahe, kreuzt aber den Rand. Höchstens 600 Stellen (dann weiter auseinander). */
+  const ringe = o.art === 'a' ? o.koord : [o.koord];
+  let laenge = 0;
+  for (const ring of ringe) for (let i = 1; i < ring.length; i++) laenge += haversine(ring[i - 1][0], ring[i - 1][1], ring[i][0], ring[i][1]);
+  const abstand = Math.max(40, laenge / 600), alle = [];
+  for (const ring of ringe) {
+    for (let i = 0; i < ring.length; i++) {
+      alle.push(ring[i]);
+      if (i + 1 >= ring.length) break;
+      const d = haversine(ring[i][0], ring[i][1], ring[i + 1][0], ring[i + 1][1]), n = Math.floor(d / abstand);
+      for (let j = 1; j <= n; j++) alle.push([ring[i][0] + (ring[i + 1][0] - ring[i][0]) * j / (n + 1), ring[i][1] + (ring[i + 1][1] - ring[i][1]) * j / (n + 1)]);
+    }
+  }
+  const schritt = Math.max(1, Math.ceil(alle.length / 800));
+  const treffer = [];
+  for (let i = 0; i < alle.length; i += schritt) {
+    const t = await ifgKmAn(alle[i][0], alle[i][1], PUNKT_TOL, [tipp ? tipp.ref : view.ref], 10).catch(() => null);
+    if (t) treffer.push({ ref: t.ref, km: t.punkt.km, dist: t.punkt.offset, wo: alle[i] });
+  }
+  if (tipp) treffer.push({ ref: tipp.ref, km: tipp.punkt.km, dist: tipp.punkt.offset, wo });
+  if (!treffer.length) return null;
+  // Die Strecke, der das Objekt am nächsten kommt; der Bereich nur auf ihr
+  const naechst = treffer.reduce((a, b) => b.dist < a.dist ? b : a);
+  const auf = treffer.filter(t => t.ref === naechst.ref), kms = auf.map(t => t.km);
+  return { ref: naechst.ref, von: Math.min(...kms), bis: Math.max(...kms), dist: naechst.dist, wo: tipp && tipp.ref === naechst.ref ? wo : naechst.wo };
+}
+
+/** „Strecke 5320 · km 12,345“ bzw. „… · km 12,3–13,1“ (Bereich auf 100 m, ab 50 m Unterschied). */
+function kmlKmText(t) {
+  const bereich = t.bis - t.von >= 0.05;
+  const km = bereich ? `${nfKm1.format(t.von)}–${nfKm1.format(t.bis)}` : fmtKm(t.von);
+  return `Strecke ${t.ref} · km ${km}`;
+}
+
 function kmlPopup(o, akte) {
   const zeilen = [];
   if (o.name) zeilen.push(`<b>${esc(o.name)}</b>`);
@@ -6858,7 +6911,7 @@ function kmlPopup(o, akte) {
   if (o.art === 'p') zeilen.push(mapsKnopf(o.koord[0], o.koord[1]));
   zeilen.push(`<button type="button" class="kml-km" data-kmlkm data-ik="stein">Kilometer bestimmen</button>`);
   if (o.art === 'p') {
-    zeilen.push(`<button type="button" class="kml-km" data-kmlab data-ik="fahne">Abstecken</button>`);
+    if (AB_KML_AN) zeilen.push(`<button type="button" class="kml-km" data-kmlab data-ik="fahne">Abstecken</button>`);
     zeilen.push(routeKnopf(o.koord[0], o.koord[1], o.name || ''));
   }
   return zeilen.join('');
@@ -6959,10 +7012,21 @@ function kmlEbene(akte) {
       const el = blase.getElement();
       hoeheFuellen(el);
       const knopf = el && el.querySelector('[data-kmlkm]');
+      let kmWo = wo;
       if (knopf) knopf.addEventListener('click', () => {
         map.closePopup();          // ohne Argument, sonst behält Leaflet _popup gesetzt
-        kmAnStelle(wo[0], wo[1], PUNKT_TOL);
+        kmAnStelle(kmWo[0], kmWo[1], PUNKT_TOL);
       });
+      /* Liegt eine Strecke nah genug, steht ihr Kilometer gleich im Knopf (04.12.2026, so gewünscht); ein Tipp
+       * zeigt wie bisher das Ergebnis. Sonst bleibt „Kilometer bestimmen“ (dann ggf. über OSM, mit Netz). */
+      if (knopf) kmlKmFinden(o, wo).then(t => {
+        if (!t || !knopf.isConnected) return;
+        kmWo = t.wo;
+        knopf.textContent = kmlKmText(t);
+        knopf.title = `${Math.round(t.dist)} m neben der Strecke — Tipp zeigt den Punkt an der Strecke`;
+        // Nicht blase.update(): das baut den Inhalt aus dem HTML neu auf, Text und Klick wären weg
+        if (blase.isOpen()) { blase._updateLayout(); blase._updatePosition(); }
+      }).catch(() => {});
       const ab = el && el.querySelector('[data-kmlab]');
       if (ab) ab.addEventListener('click', () => {
         map.closePopup();
@@ -8331,6 +8395,7 @@ function merkPunkt(lat, lon) {
     // In einer Zeile samt „(UTM 32)“ — die Blase wird dafür breiter (30.11.2026 gewünscht)
     `<span class="kml-zeile">${utmText(lat, lon)}</span>` +
     hoeheZeile(lat, lon) +
+    `<span class="hoehe" data-merkkmzeile hidden></span>` +
     /* Vier Handlungen als 2 × 2 (30.11.2026 gewünscht, mit „In 3D“ dazu): kurze Namen, Symbol darüber.
      * Ohne Laserdaten (außerhalb der Länder in LASER_LAENDER) nimmt die Route die ganze untere Reihe. */
     `<div class="kml-raster">` +
@@ -8365,6 +8430,19 @@ function merkPunkt(lat, lon) {
     map.closePopup();
     laserAufStelle(lat, lon, 'Gesetzter Punkt');
   });
+  /* Strecke und Kilometer gleich als Zeile, wenn eine Strecke höchstens PUNKT_TOL entfernt ist (04.12.2026, so
+   * gewünscht; in den 2 × 2 Knöpfen hat der Text keinen Platz). Der Knopf „Kilometer“ zeigt weiter den Punkt an der Strecke. */
+  const zeile = el && el.querySelector('[data-merkkmzeile]');
+  if (zeile) ifgKmAn(lat, lon, PUNKT_TOL, [view.ref], 10).then(t => {
+    if (!t || !zeile.isConnected) return;
+    zeile.innerHTML = `Strecke <b>${esc(t.ref)}</b> · km <b>${fmtKm(t.punkt.km)}</b> · ${Math.round(t.punkt.offset)} m daneben`;
+    zeile.hidden = false;
+    /* Steht der Kilometer schon da, heißt der Knopf nach dem, was er dann noch tut (04.12.2026, so gewünscht):
+     * auf die Strecke rechnen, mit der Ergebnisleiste samt Querprofil, Route, 3D */
+    // „Auf Gleis rechnen“ brach in den 2 × 2 Knöpfen zweizeilig um, darum kurz
+    if (knopf) { knopf.textContent = 'Aufs Gleis'; knopf.title = 'Ergebnis an der Strecke öffnen — mit Querprofil, Route und 3D'; }
+    if (blase.isOpen()) { blase._updateLayout(); blase._updatePosition(); }
+  }).catch(() => {});
 }
 
 /** „E 640123,45 · N 5554321,98 (UTM 32)" — ohne Tausenderpunkte, die Zone dahinter. */
@@ -9225,6 +9303,15 @@ const laserLandVon = k => {
   const in32 = z === 32 ? (de, dn) => [e + de, n + dn] : (de, dn) => utm32Hin(...lzZurueck(e + de, n + dn));
   const punkte = [[500, 500], [1, 1], [999, 1], [1, 999], [999, 999], [500, 1], [500, 999], [1, 500], [999, 500]].map(([de, dn]) => in32(de, dn));
   return Object.keys(LASER_LAENDER).find(l => passt(l) && punkte.some(([pe, pn]) => laserImLand(l, pe, pn))) || null;
+};
+/** Alle Länder, die eine Kachel berührt (Grenzkacheln: zwei). Ohne Grenzen nur das nach dem Rahmen. */
+const laserLaenderVon = k => {
+  if (!laserGrenzen) { const l = laserLandVon(k); return l ? [l] : []; }
+  const [ke, kn] = k.split('_').map(Number), e = ke * 1000, n = kn * 1000, z = kachelZone(k);
+  const in32 = z === 32 ? (de, dn) => [e + de, n + dn] : (de, dn) => utm32Hin(...lzZurueck(e + de, n + dn));
+  const punkte = [];
+  for (let i = 0; i <= 4; i++) for (let j = 0; j <= 4; j++) punkte.push(in32(1 + i * 249.5, 1 + j * 249.5));
+  return Object.keys(LASER_LAENDER).filter(l => (LASER_LAENDER[l] && (LASER_ZONE[l] || 32) === z) && punkte.some(([pe, pn]) => laserImLand(l, pe, pn)));
 };
 /** Die Grenzen sind da: was vorher nach den groben Rahmen eingeordnet wurde, neu einordnen. Bayerns Rahmen
  * reicht bis 8,97° Ost, also über halb Baden-Württemberg — eine Kachel bei Stuttgart galt bis dahin als
@@ -10323,12 +10410,19 @@ async function laserLaden(auswahl = null) {
     if (!laserAn || !laserHatWahl() || laserLaedt) return;
     laserGroessenHolen();
   }
-  const namen = (auswahl ? laserUmrissKacheln(auswahl.umriss).filter(k => laserKacheln().includes(k)) : laserKacheln())
+  let namen = (auswahl ? laserUmrissKacheln(auswahl.umriss).filter(k => laserKacheln().includes(k)) : laserKacheln())
     .filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k));
   if (!namen.length || namen.length > LASER_KACHELN_MAX || laserZuWeit(namen)) return;
-  // Alle Kacheln aus einem Land (Bayern, NRW und Brandenburg grenzen nicht aneinander; nur bei „Kacheln“ ließe sich mischen)
-  const landKey = laserLandVon(namen[0]) || 'by', land = LASER_LAENDER[landKey];
-  if (namen.some(k => (laserLandVon(k) || 'by') !== landKey)) {
+  // Alle Kacheln aus einem Land (Bayern, NRW und Brandenburg grenzen nicht aneinander; nur bei „Kacheln“ ließe sich mischen).
+  // An einer Grenze (Ulm/Neu-Ulm, 04.12.2026) gilt das Land der gewählten Stelle: Die Ersatzwolke nimmt alle Kacheln
+  // (jenseits der Grenze bleibt sie leer), Laserpunkte nur die Kacheln, die das Land berühren.
+  const mitteLand = laserStelle && laserArt !== 'kacheln' ? laserLandBei(...lzZurueck(laserStelle.e, laserStelle.n)) : null;
+  if (mitteLand && LASER_LAENDER[mitteLand] && namen.some(k => laserLaenderVon(k).includes(mitteLand))) {
+    if (!LASER_LAENDER[mitteLand].ersatz) namen = namen.filter(k => laserLaenderVon(k).includes(mitteLand));
+  }
+  const landKey = mitteLand && namen.some(k => laserLaenderVon(k).includes(mitteLand)) ? mitteLand : laserLandVon(namen[0]) || 'by';
+  const land = LASER_LAENDER[landKey];
+  if (landKey !== mitteLand && namen.some(k => (laserLandVon(k) || 'by') !== landKey)) {
     laserFehler = 'Bitte nur Kacheln aus einem Land wählen.';
     laserLeiste();
     return;
@@ -16825,6 +16919,7 @@ function openSheet() {
   quellenSetzen(false);   // der aufgeklappte Quellentext lag sonst über dem Menü
   $('#menuBtn').classList.add('is-on');
   $('#menuBtn').setAttribute('aria-expanded', 'true');
+  $('#menuBtn').setAttribute('aria-label', 'Einstellungen schließen');
   closeSuggest();
   schieneSync();
 }
@@ -16842,6 +16937,7 @@ function closeSheet() {
   parzWahlZeigen(false);
   $('#menuBtn').classList.remove('is-on');
   $('#menuBtn').setAttribute('aria-expanded', 'false');
+  $('#menuBtn').setAttribute('aria-label', 'Einstellungen');
   delete $('#sheet').dataset.nur;
   schieneSync();
 }
@@ -17030,7 +17126,8 @@ function stilVorschau(box, feld, urls, gilt) {
   const osm = `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
   for (const art of ['osm', 'dark']) {
     const kreis = box.querySelector(`.stil-${art}`);
-    if (kreis) kreis.innerHTML = `<img src="${osm}" alt="" referrerpolicy="no-referrer">`;
+    // Mit Herkunft (Seitenvorgabe strict-origin-when-cross-origin): ohne Referer sperrt OSM die Kachel („Access blocked“)
+    if (kreis) kreis.innerHTML = `<img src="${osm}" alt="">`;
   }
   /* Nur, was es an der Kartenmitte gibt (03.12.2026: in Sachsen stand Relief als grauer Kreis da) — nach den
    * Landesgrenzen (laender-grenzen.json; die groben Rahmen reichten für Tschechien bis über Dresden). Sind die
@@ -17136,34 +17233,48 @@ function schnellListeBinden() {
   });
   box.addEventListener('pointermove', ev => {
     if (!start || ev.pointerId !== start.id) return;
+    const dy = ev.clientY - start.y;
     if (!start.zog) {
-      if (Math.abs(ev.clientY - start.y) < 6) return;
+      if (Math.abs(dy) < 6) return;
       start.zog = true; schnellZieht = true;
+      /* Wie die Stopps der Route (04.12.2026, so gewünscht): Die Zeile hängt am Finger (translateY), die anderen
+       * rutschen weich zur Seite; umgehängt wird erst beim Loslassen. Vorher sprang die Zeile erst über der
+       * Mitte des Nachbarn um, und nur die anderen glitten. */
+      const gruppe = start.z.parentElement;
+      start.zeilen = [...gruppe.querySelectorAll('.schnell-zeile')];
+      start.von = start.nach = start.zeilen.indexOf(start.z);
+      start.mitten = start.zeilen.map(r => { const b = r.getBoundingClientRect(); return b.top + b.height / 2; });
+      start.schritt = start.mitten.length > 1 ? start.mitten[1] - start.mitten[0] : 0;
+      gruppe.classList.add('sortiert');
       start.z.classList.add('zieht');
     }
     ev.preventDefault();
-    // Zeile an die Stelle, über deren Mitte der Finger steht
-    const gruppe = start.z.parentElement, andere = [...gruppe.querySelectorAll('.schnell-zeile')].filter(x => x !== start.z);
-    const nach = andere.find(x => { const r = x.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
-    const muss = nach ? start.z.nextElementSibling !== nach : gruppe.lastElementChild !== start.z;
-    if (!muss) return;
-    /* Gleiten statt Springen (03.12.2026, so gewünscht): alte Lage merken, umhängen, dann von der alten Lage
-     * aus an die neue animieren (FLIP) */
-    const vorher = new Map(andere.map(x => [x, x.getBoundingClientRect().top]));
-    if (nach) gruppe.insertBefore(start.z, nach); else gruppe.appendChild(start.z);
-    for (const [x, alt] of vorher) {
-      const d = alt - x.getBoundingClientRect().top;
-      if (!d) continue;
-      x.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 160, easing: 'ease-out' });
-    }
+    const { zeilen, von, mitten, schritt } = start;
+    const rand = schritt * 0.4;
+    const weg = Math.max(mitten[0] - rand, Math.min(mitten[mitten.length - 1] + rand, mitten[von] + dy)) - mitten[von];
+    start.z.style.transform = `translateY(${weg}px)`;
+    const y = mitten[von] + weg, nach = mitten.filter((m, i) => i !== von && m < y).length;
+    start.nach = nach;
+    zeilen.forEach((r, i) => {
+      if (i === von) return;
+      const v = von < nach && i > von && i <= nach ? -schritt : von > nach && i >= nach && i < von ? schritt : 0;
+      r.style.transform = v ? `translateY(${v}px)` : '';
+    });
   });
+  const loesen = () => {
+    start.zeilen.forEach(r => { r.style.transform = ''; });
+    start.z.classList.remove('zieht');
+    start.z.parentElement.classList.remove('sortiert');
+    schnellZieht = null;
+  };
   const ende = ev => {
     if (!start || ev.pointerId !== start.id) return;
     if (start.zog) {
-      start.z.classList.remove('zieht');
+      const ids = start.zeilen.map(x => x.dataset.schnell);
+      ids.splice(start.nach, 0, ...ids.splice(start.von, 1));
+      loesen();
       // Liste oben = oben auf der Karte; gespeichert wird von unten nach oben
-      prefs.schnell = [...box.querySelectorAll('[data-gruppe="drin"] .schnell-zeile')].map(x => x.dataset.schnell).reverse();
-      schnellZieht = null;
+      prefs.schnell = ids.reverse();
       saveStore(); schnellSetzen();
       // Der Klick nach dem Ziehen schaltet nicht
       const weg = e => { e.stopPropagation(); e.preventDefault(); };
@@ -17174,7 +17285,7 @@ function schnellListeBinden() {
   };
   box.addEventListener('pointerup', ende);
   box.addEventListener('pointercancel', ev => {
-    if (start && start.zog) { start.z.classList.remove('zieht'); schnellZieht = null; schnellListeZeigen(); }
+    if (start && start.zog) { loesen(); schnellListeZeigen(); }
     start = null;
   });
   /* Oben nimmt nur das − heraus — ein Tipp auf Zeile oder Griff schaltete vorher mit um, und wer sortieren

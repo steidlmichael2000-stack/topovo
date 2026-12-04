@@ -306,7 +306,10 @@ def bauen(gpkg, ziel):
         if lat is None or lon is None:
             continue
         km = km_aus(lk, lm) if lk is not None else None
-        bs.append([name or '', ds100 or '', art_lang or art or '', str(nr or ''), km,
+        # Mehrfache Leerzeichen zusammenziehen: manche Namen sind wie ein Feld fester Breite aufgefüllt
+        # („Gambach                              Üst“), auch DS100 wie „WG  G“ (04.12.2026)
+        glatt = lambda t: ' '.join((t or '').split())
+        bs.append([glatt(name), glatt(ds100), art_lang or art or '', str(nr or ''), km,
                    round(lat, 6), round(lon, 6), zustand or ''])
     with open(os.path.join(ziel, 'bs.json'), 'w', encoding='utf-8') as f:
         json.dump(bs, f, separators=(',', ':'), ensure_ascii=False)
