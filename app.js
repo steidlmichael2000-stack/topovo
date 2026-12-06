@@ -2528,7 +2528,7 @@ function glStil() {
       ofm: { type: 'vector', url: OFM_KACHELN }
     },
     layers: [
-      { id: 'hintergrund', type: 'background', paint: { 'background-color': glDeckung < 1 ? '#ffffff' : b === 'dark' ? DUNKEL_GRUND : grund } },
+      { id: 'hintergrund', type: 'background', paint: { 'background-color': b === 'dark' ? DUNKEL_GRUND : glDeckung < 1 ? '#ffffff' : grund } },
       { id: 'bild', type: 'raster', source: 'bild', paint: { 'raster-opacity': glDeckung, 'raster-fade-duration': 0,
         ...(b === 'dark'
           // wie .osm-dunkel: umgekehrt (min > max), um 180° gedreht, entsättigt
@@ -3181,7 +3181,7 @@ function syncNorth() {
    * Bildschirm ebenfalls bei b Grad im Uhrzeigersinn — nachgerechnet über zwei
    * Punkte desselben Meridians. Vorher stand hier -b, der Kompass zeigte also
    * um den doppelten Winkel daneben. */
-  const scheibe = btn.querySelector('svg');
+  const scheibe = btn.querySelector('.nordnadel');
   if (scheibe) scheibe.style.transform = `rotate(${b}deg)`;
 }
 
@@ -4124,8 +4124,9 @@ function applyBaseOpacity() {
   // Sobald der Hintergrund durchscheinend wird, muss darunter Weiß liegen:
   // Bahn- und IVL-Pläne sind schwarze Strichzeichnungen und wären im
   // Dunkelmodus auf dunklem Grund praktisch unsichtbar.
+  // Ausnahme Dunkel (06.12.2026, so gewünscht): Verblassen heißt dort dunkler, nicht heller — darunter der dunkle Grund
   const flaeche = $('#map');
-  if (flaeche) flaeche.style.background = o < 1 ? '#ffffff' : '';
+  if (flaeche) flaeche.style.background = o < 1 && prefs.base !== 'dark' ? '#ffffff' : '';
 
   const val = $('#baseOpacityVal');
   if (val) val.textContent = Math.round(o * 100) + ' %';

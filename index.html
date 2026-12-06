@@ -44,17 +44,10 @@
   </svg>
 </button>
 
-<!-- Erscheint nur, wenn die Karte gedreht ist: zurück auf Nordausrichtung.
-     Die ganze Scheibe dreht mit, das N also auch — wie bei einem Kompass. -->
+<!-- Erscheint nur, wenn die Karte gedreht ist: zurück auf Nordausrichtung. Dieselbe Nadel wie im
+     Laserviewer (06.12.2026, so gewünscht: blau statt rot, ohne N; .nordnadel in style.css). -->
 <button id="northBtn" class="north" type="button" hidden aria-label="Karte nach Norden ausrichten">
-  <svg viewBox="0 0 32 32" aria-hidden="true">
-    <!-- Farben stehen auch als Attribut da: Kommt bei einem halb erneuerten Cache
-         neues HTML mit altem CSS zusammen, bliebe die Nadel sonst schwarz auf
-         dunklem Knopf und damit unsichtbar. Das CSS gewinnt trotzdem. -->
-    <text x="16" y="6.8" text-anchor="middle" fill="#97a2b0">N</text>
-    <path class="nord" fill="#ef4444" d="M16 8.6 19.7 16 12.3 16z"/>
-    <path class="sued" fill="#74808e" d="M16 25.8 19.7 16 12.3 16z"/>
-  </svg>
+  <span class="nordnadel" aria-hidden="true"><i class="nl"></i><i class="nr"></i><i class="sl"></i><i class="sr"></i><i class="nl u"></i><i class="nr u"></i><i class="sl u"></i><i class="sr u"></i><b></b><b class="u"></b></span>
 </button>
 
 <!-- Messen: Der Knopf fragt zuerst, was gemessen werden soll. Läuft schon
