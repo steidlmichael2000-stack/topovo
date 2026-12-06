@@ -2194,6 +2194,16 @@ function kachelStufeHysterese() {
     }
     return setView.apply(this, arguments);
   };
+  /* Kachelebene ungerundet verschieben (06.12.2026, mit zoomSnap 0): Leaflet rundet die
+   * Verschiebung der skalierten Ebene auf ganze Pixel. Auf ganzen Zoomstufen ist sie das ohnehin,
+   * dazwischen lagen Bahn-Layer und MapLibre-Luftbild dadurch bis 0,5 px auseinander. Direkt
+   * gesetzt, weil leaflet-rotate in L.DomUtil.setTransform ungedreht ebenfalls rundet. */
+  G._setZoomTransform = function (level, center, zoom) {
+    const scale = this._map.getZoomScale(zoom, level.zoom);
+    const pos = level.origin.multiplyBy(scale).subtract(this._map._getNewPixelOrigin(center, zoom));
+    if (L.Browser.any3d) level.el.style[L.DomUtil.TRANSFORM] = `translate3d(${pos.x}px,${pos.y}px,0) scale(${scale})`;
+    else L.DomUtil.setPosition(level.el, pos.round());
+  };
 }
 
 /* ---- MapLibre-Grund: dunkle Karte, scharfe Straßen und Ortsnamen ----
@@ -2837,6 +2847,11 @@ function initMap() {
      * Unten 3: Darunter kommt MapLibre nicht mehr mit (passt die Welt ins Bild) — bei 0–2 lagen
      * Luftbild und Straßen bis 136 px neben Bahn-Layer und Pins. Bei 3 sieht man ganz Europa. */
     maxZoom: 22, minZoom: 3,
+    /* Stufenlos (06.12.2026, „springt beim kleinen Zoom“): Leaflet rastet sonst jeden Zoom auf
+     * ganze Stufen ein (zoomSnap 1) — Zweifinger-Geste beim Loslassen, Mausrad und Trackpad
+     * schon beim Drehen. Wer 14,4 wollte, landete bei 14 oder 15. Doppeltipp bleibt eine Stufe
+     * (zoomDelta 1), Kacheln nehmen weiter die gerundete Stufe (kachelStufeHysterese). */
+    zoomSnap: 0,
     // Drehung über leaflet-rotate; eigener Nordknopf statt des mitgelieferten
     rotate: true, rotateControl: false, touchRotate: true,
     bearing: sicht && Number.isFinite(sicht.b) ? sicht.b : 0

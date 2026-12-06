@@ -1037,6 +1037,11 @@ Halten mit 0,7 px Zittern 0 Stufenwechsel, 0 Namenwechsel (vorher 25–30 bzw. 3
 liegen Luftbild und Bahn-Layer im Mittel 2–5 px auseinander; eine nachgerechnete CSS-Bahn statt `easeTo` war nicht messbar
 besser (Zeitversatz CSS/MapLibre, nicht die Bahn). Bekannt, nicht angefasst: Ein dritter Finger mitten in der Drehung beendet
 die Geste (leaflet-rotate), danach drehen die zwei übrigen nicht weiter.
+**Stufenlos zoomen** (06.12.2026, v193, „springt beim kleinen Zoom“): `zoomSnap: 0` in `initMap` — vorher rastete Leaflet
+jeden Zoom auf ganze Stufen ein (am Xiaomi gemessen bis 0,45 Stufen Sprung beim Loslassen, jetzt 0). Dazu setzt
+`kachelStufeHysterese` `_setZoomTransform` der Kachelebenen ungerundet und direkt per Style (leaflet-rotate rundet in
+`L.DomUtil.setTransform`) — sonst lagen Kacheln und MapLibre bei Zwischenstufen bis 0,5 px auseinander, jetzt 0,000.
+Leaflet-Kacheln sind zwischen den Stufen vergrößert (etwas weicher), MapLibre nicht. Nicht auf `zoomSnap` zurückbauen.
 **Zoomgrenzen fest 3–22** (02.12.2026): `maxZoom: 22, minZoom: 3` in den Kartenoptionen (unter 3 lag MapLibre bis 136 px daneben). Vorher kam die Grenze nur aus den Kachelebenen;
 ohne Bahn-Layer (Grund aus MapLibre) war sie unendlich, die Maßstabspille lief beim Reinzoomen endlos weiter, das Bild nicht.
 **KML weit draußen** (30.11.2026, so gewünscht): je Datei `akte.ansicht` 'weg' (nicht im Bild, nicht in der Karte) |
