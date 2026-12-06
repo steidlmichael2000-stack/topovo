@@ -1042,6 +1042,13 @@ jeden Zoom auf ganze Stufen ein (am Xiaomi gemessen bis 0,45 Stufen Sprung beim 
 `kachelStufeHysterese` `_setZoomTransform` der Kachelebenen ungerundet und direkt per Style (leaflet-rotate rundet in
 `L.DomUtil.setTransform`) — sonst lagen Kacheln und MapLibre bei Zwischenstufen bis 0,5 px auseinander, jetzt 0,000.
 Leaflet-Kacheln sind zwischen den Stufen vergrößert (etwas weicher), MapLibre nicht. Nicht auf `zoomSnap` zurückbauen.
+**Wischen direkt nach dem Zoom** (06.12.2026, „erst ein kurzer Freeze“): leaflet-rotate beendete jede Zweifingergeste mit
+der 0,25-s-Zoomanimation (seit zoomSnap 0 auf dieselbe Stufe); solange `leaflet-zoom-anim` am Pane hängt, nimmt Leaflets
+Draggable keinen Finger an — am Xiaomi ging ein Wisch, der binnen 0,25 s begann, ganz verloren. `G._onTouchEnd` in
+`drehSchwelleEinbauen` setzt den Stand jetzt sofort (`_move`, `zoom`, `_moveEnd`); nur an der Zoomgrenze bleibt die Animation.
+Bleibt ein Finger liegen, startet es mit ihm das Ziehen (`_draggable._onDown`) — vorher stand die Karte bis zum neuen
+Aufsetzen. Gemessen: Karte folgt im selben Bild, Finger am Ende 0,5 px neben seinem Punkt. **CDP-Falle:** `touchEnd` hebt
+die genannten Punkte ab, nicht die übrigen.
 **Zoomgrenzen fest 3–22** (02.12.2026): `maxZoom: 22, minZoom: 3` in den Kartenoptionen (unter 3 lag MapLibre bis 136 px daneben). Vorher kam die Grenze nur aus den Kachelebenen;
 ohne Bahn-Layer (Grund aus MapLibre) war sie unendlich, die Maßstabspille lief beim Reinzoomen endlos weiter, das Bild nicht.
 **KML weit draußen** (30.11.2026, so gewünscht): je Datei `akte.ansicht` 'weg' (nicht im Bild, nicht in der Karte) |

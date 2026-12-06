@@ -2151,7 +2151,31 @@ function drehSchwelleEinbauen() {
 
   G._onTouchEnd = function (e) {
     this._drehWartet = false;
-    ende.call(this, e);
+    const m = this._map;
+    const lief = this._moved && (this._zooming || this._rotating) && this.zoom;
+    if (!lief || m.options.zoomSnap || !m.options.zoomAnimation) { ende.call(this, e); return; }
+    /* Ende ohne Zoomanimation (06.12.2026, „nach dem Zoomen erst ein kurzer Freeze“): Die Bibliothek
+     * startet beim Loslassen immer die 0,25-s-Animation — seit zoomSnap 0 von der Stufe auf dieselbe.
+     * Solange sie läuft, nimmt Leaflets Ziehen keinen Finger an (Draggable prüft leaflet-zoom-anim):
+     * am Handy gemessen ging ein Wisch, der binnen 0,25 s nach dem Zoom begann, ganz verloren.
+     * Stattdessen den letzten Stand sofort setzen; „zoom“ ohne pinch holt die richtige Kachelstufe
+     * (kachelStufeHysterese), moveend/zoomend schließen ab wie nach der Animation. Nur wenn die
+     * Grenze den Zoom zurückholt (über 22 hinaus gezogen), bleibt die Animation. */
+    const z = m._limitZoom(this._zoom), c = this._center;
+    if (!c || Math.abs(z - this._zoom) > 1e-9) { ende.call(this, e); return; }
+    this.zoom = false;              // die Bibliothek räumt nur auf und animiert nicht
+    try { ende.call(this, e); } finally { this.zoom = true; }
+    m._move(c, z);
+    m.fire('zoom');
+    m._moveEnd(true);
+    /* Ein Finger bleibt liegen: wie in anderen Karten mit ihm weiterschieben. Leaflets Ziehen hatte
+     * beim zweiten Finger aufgegeben und beginnt nur bei einem neuen Aufsetzen. */
+    const rest = e.touches && e.touches.length === 1 && e.touches[0];
+    const zieh = m.dragging && m.dragging.enabled() && m.dragging._draggable;
+    if (rest && zieh) {
+      zieh._onDown({ type: 'touchstart', touches: [rest], target: rest.target, which: 1, button: 0,
+        clientX: rest.clientX, clientY: rest.clientY, preventDefault() {}, stopPropagation() {} });
+    }
   };
 }
 
