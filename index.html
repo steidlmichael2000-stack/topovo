@@ -445,8 +445,9 @@
         <button id="kmlAdd" class="seg-btn" type="button" data-ik="ordner">Datei öffnen</button>
       </div>
       <input id="kmlFile" type="file" multiple hidden
-             accept=".kml,.kmz,.gpx,.csv,.txt,.dxf,.dwg,text/csv,image/vnd.dxf,application/dxf,image/vnd.dwg,application/acad,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/gpx+xml">
+             accept=".kml,.kmz,.gpx,.csv,.txt,.dxf,.dwg,.jpg,.jpeg,.heic,.heif,.png,.webp,image/jpeg,image/heic,image/heif,image/png,image/webp,text/csv,image/vnd.dxf,application/dxf,image/vnd.dwg,application/acad,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/gpx+xml">
       <div id="kmlList" class="kml-list"></div>
+      <div id="fotoList" class="kml-list"></div>
 
       <div class="seg" role="group" aria-label="Beschriftung">
         <button class="seg-btn" type="button" id="kmlNamenBtn" data-ik="etikett">Namen auf der Karte</button>
@@ -458,6 +459,9 @@
       ausschalten. Das Symbol links öffnet Farbe und Form, die beiden Knöpfe rechts zoomen auf die
       Datei bzw. nehmen sie aus der Liste. Ein Tipp auf ein Objekt zeigt Name, Beschreibung und
       Zusatzdaten.</p>
+      <p class="fine"><strong>Fotos.</strong> Bilder mit Geotag (JPEG, HEIC, PNG, WebP) erscheinen an ihrer
+      Aufnahmestelle, ein Tipp aufs Symbol zeigt das Bild, ein Tipp aufs Bild zeigt es groß. Ohne Geotag
+      kommt eine Meldung. Abgelegt wird eine verkleinerte Fassung auf dem Gerät.</p>
       <p class="fine"><strong>Abstecken.</strong> Ein Tipp auf einen Punkt der Datei, dann
       <em>Abstecken</em> in seiner Sprechblase: Entfernung, Richtung und Versatz nach Nord und Ost
       vom eigenen Standort. <em>Nächster</em> geht nach Entfernung zum nächstgelegenen Punkt, der
@@ -731,6 +735,20 @@
   </div>
 </div>
 
+<!-- Eigenes Foto groß (fotos.js), aufgebaut wie der Webcam-Player -->
+<div class="cam-spieler foto-gross" id="fotoGross" hidden role="dialog" aria-modal="true" aria-labelledby="fotoGrossTitel">
+  <div class="cam-spieler-kasten">
+    <div class="cam-spieler-kopf">
+      <b id="fotoGrossTitel"></b>
+      <button type="button" class="bb-close" id="fotoGrossZu" aria-label="Foto schließen">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="foto-gross-bild"><img id="fotoGrossBild" alt=""></div>
+    <p class="cams-quelle" id="fotoGrossInfo"></p>
+  </div>
+</div>
+
 <script src="vendor/leaflet.js"></script>
 <!-- Kartendrehung: Leaflet kann das nicht von Haus aus, leaflet-rotate ergaenzt
      es. Die Erweiterung steht unter GPL-3.0 — deshalb ist dieses Projekt
@@ -744,6 +762,7 @@
 <script src="gebaeude.js"></script>
 <!-- Kilometrierung nach DB InfraGO: erste Quelle für km ↔ Lage, die OSM-Steine sind der Rückfall -->
 <script src="infrago.js"></script>
+<script src="fotos.js"></script>
 <script src="app.js"></script>
 <script src="tour.js"></script>
 </body>

@@ -1397,6 +1397,20 @@ input[type="range"] { min-width: 0; }
 .cam-pop-bild { display: block; margin: 6px 0 4px; border-radius: var(--r-klein); overflow: hidden; line-height: 0; }
 .cam-pop-bild img { width: 240px; max-width: 100%; height: auto; aspect-ratio: 400 / 224; background: var(--panel-2); }
 
+/* Eigene Fotos (fotos.js): das Bild selbst als Symbol, Rand wie Glas, kein Signalton */
+.foto-marke { border-radius: var(--r-klein); overflow: hidden; background: var(--panel-2);
+  border: 2px solid #fff; box-shadow: 0 1px 5px rgba(0, 0, 0, .45); box-sizing: border-box; }
+.foto-marke img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.foto-pop-bild { display: block; width: 240px; height: 180px; background: #000; margin: 6px 0 4px; border-radius: var(--r-klein); overflow: hidden; line-height: 0; }
+.foto-pop-bild img { width: 100%; height: 100%; object-fit: contain; }
+.kml-pop a.foto-weg { display: block; margin-top: 8px; font-size: .74rem; color: var(--muted); }
+.foto-dot { display: grid; place-items: center; }
+.foto-dot img { width: 22px; height: 22px; border-radius: 5px; object-fit: cover; }
+.foto-gross-bild { display: flex; justify-content: center; border-radius: var(--r-klein); overflow: hidden; background: #000; }
+.foto-gross-bild img { display: block; max-width: 100%; max-height: calc(100vh - 150px - var(--sa-oben, 0px) - var(--sa-unten, 0px)); object-fit: contain; }
+.foto-gross .cam-spieler-kasten { width: auto; max-width: min(1200px, 100%); }
+#fotoGrossInfo:empty { display: none; }
+
 /* „Erklärung": klappt die Texte eines Abschnitts auf, zu ist die Vorgabe */
 .erkl-knopf {
   display: inline-flex; align-items: center; gap: 6px; margin: 12px 0 0; padding: 4px 0;

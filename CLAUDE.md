@@ -209,6 +209,18 @@ Zurück beendet es und stellt die Drehung zurück). Das Windy-Logo (target=_blan
 Windys Symbole im Player lassen sich nicht anpassen (fremder Ursprung). Das × im Kopf steht in der Flex-Zeile
 (`.cam-spieler-kopf .bb-close` statisch) — absolut lief der lange Titel 26 px darunter.
 
+## Eigene Fotos mit Geotag (`fotos.js`, 10.12.2026)
+
+Bilder über „Datei öffnen“ oder Hineinziehen: `kmlOeffnen` trennt sie ab (Endung, MIME, sonst Kopf über `istFoto`) und
+gibt sie an `fotosOeffnen`. `fotoExif` liest GPS, Höhe, Blickrichtung und Aufnahmezeit ohne Bibliothek (JPEG-APP1,
+PNG eXIf, WebP-EXIF-Block, sonst Suche nach „Exif\0\0“ für HEIC). Ohne Ort (auch 0/0) kein Import, Meldung mit den
+Dateinamen. Abgelegt in IndexedDB `topovo-fotos` je Foto eine Fassung mit 2048 px langer Seite und ein 112-px-Quadrat
+fürs Symbol — nicht das Original. Symbol = das Bild selbst (`.foto-marke`), Blase wie Webcams (Bildfeld fest 240 × 180,
+sonst passt das Einpassen nicht), Tipp aufs Bild → `#fotoGross`. In der Dateiliste eine Zeile `#fotoList` für alle
+Fotos. **Android:** Ohne `ACCESS_MEDIA_LOCATION` schneidet das System den Ort beim Auswählen heraus — in Chrome nicht
+zu ändern, in der APK erst mit Berechtigung + `MediaStore.setRequireOriginal` (nicht gebaut). Ein HEIC, das der Browser
+nicht dekodiert (Firefox, Chrome am PC), scheitert beim Verkleinern mit Meldung.
+
 ## Ausschnitt und Menü merken (`sicht…`, 20.11.2026)
 
 Nach dem Wechsel zu einer anderen App kam man oft in eine neu geladene Seite zurück (ganz Deutschland). Jetzt:

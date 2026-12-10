@@ -7470,6 +7470,17 @@ function dwgNachDxf(buf, name) {
 async function kmlOeffnen(dateien) {
   let letzte = null, zahl = 0;
 
+  /* Bilder gehen an fotos.js (Geotag → Symbol auf der Karte), der Rest wie bisher. Erkannt an Endung/Typ,
+   * sonst am Kopf — in der Android-App kommen Dateien über „Öffnen mit“ ohne Typ an. */
+  const bilder = [];
+  for (const d of dateien) if (FOTO_ENDUNG.test(d.name) || /^image\/(?!vnd\.d[xw][fg])/i.test(d.type || '') ||
+      (!/\.(kml|kmz|gpx|dxf|dwg|csv|txt)$/i.test(d.name) && istFoto(d, await d.slice(0, 12).arrayBuffer()))) bilder.push(d);
+  if (bilder.length) {
+    await fotosOeffnen(bilder);
+    dateien = dateien.filter(d => !bilder.includes(d));
+    if (!dateien.length) return;
+  }
+
   for (const datei of dateien) {
     try {
       if (datei.size > KML_MAX_DATEI) throw new Error('größer als ' + Math.round(KML_MAX_DATEI / 1e6) + ' MB');
@@ -18027,9 +18038,10 @@ function bind() {
   window.addEventListener('drop', ev => {
     if (!zieht(ev)) return;
     ev.preventDefault();      // sonst öffnet der Browser die Datei und die App ist weg
-    const dateien = [...ev.dataTransfer.files].filter(f => /\.(kml|kmz|gpx|dxf|dwg|csv|txt)$/i.test(f.name));
+    const dateien = [...ev.dataTransfer.files].filter(f => /\.(kml|kmz|gpx|dxf|dwg|csv|txt)$/i.test(f.name) ||
+      FOTO_ENDUNG.test(f.name) || /^image\//i.test(f.type || ''));
     if (dateien.length) kmlOeffnen(dateien);
-    else toast('Nur KML-, KMZ-, GPX-, CSV-, DXF- und DWG-Dateien.');
+    else toast('Nur KML-, KMZ-, GPX-, CSV-, DXF-, DWG-Dateien und Fotos.');
   });
 
   // WMS: Adresse und Layer merken, Zugangsdaten bleiben beim Browser
@@ -18113,6 +18125,7 @@ function boot() {
   bind();
   routeBinden();
   kmlBoot();      // nebenher: die Karte soll nicht auf den Speicher warten
+  fotoBoot();     // eigene Fotos mit Geotag (fotos.js), ebenfalls nebenher
 
   /* Ohne Link startet die Zeile leer, mit Beispielen in Grau. Bis Oktober 2026
    * stand hier die zuletzt gesuchte Strecke — das las sich wie eine Eingabe, die
