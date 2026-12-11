@@ -3260,47 +3260,8 @@ function ausserhalbBayerns() {
  * Pixeln fallen deshalb weg, wenn das Punktraster ausgeschaltet ist (Vorgabe:
  * an, ausdrücklich so gewünscht; aus über die Farbwahl). An der Kachelkante
  * geschnittene Linienenden dieser Größe sind unsichtbar klein. */
-const PARZ_PUNKT_MAX = 4;
-
-/* Die Gebäude des LGL (INSPIRE-WMS) kommen als graue Fläche (128, 128, 128)
- * mit dunklem Rand; eigene Stile (SLD) nimmt der Dienst nicht an. Grau wird
- * durchsichtig, je dunkler, desto deckender — übrig bleibt der Umring als
- * schwarze Linie wie in der bayerischen Parzellarkarte, samt Kantenglättung.
- * Gemessen auf einer Kachel bei Stuttgart: 21 903 Bildpunkte Fläche, 1055 Rand. */
-function parzFuellungWeg(d) {
-  for (let i = 0; i < d.length; i += 4) {
-    if (!d[i + 3]) continue;
-    d[i + 3] = Math.round(d[i + 3] * Math.max(0, 1 - d[i] / 128));
-    d[i] = d[i + 1] = d[i + 2] = 0;
-  }
-}
-
-function parzPunkteWeg(d, w, h) {
-  const n = w * h, gesehen = new Uint8Array(n), stapel = new Int32Array(n), teil = new Int32Array(PARZ_PUNKT_MAX + 1);
-  for (let s = 0; s < n; s++) {
-    if (gesehen[s] || !d[s * 4 + 3]) continue;
-    let oben = 0, anzahl = 0;
-    stapel[oben++] = s;
-    gesehen[s] = 1;
-    while (oben) {
-      const q = stapel[--oben];
-      if (anzahl <= PARZ_PUNKT_MAX) teil[anzahl] = q;
-      anzahl++;
-      const x = q % w, y = (q - x) / w;
-      for (let dy = -1; dy <= 1; dy++) {
-        const yy = y + dy;
-        if (yy < 0 || yy >= h) continue;
-        for (let dx = -1; dx <= 1; dx++) {
-          const xx = x + dx;
-          if (xx < 0 || xx >= w) continue;
-          const r = yy * w + xx;
-          if (!gesehen[r] && d[r * 4 + 3]) { gesehen[r] = 1; stapel[oben++] = r; }
-        }
-      }
-    }
-    if (anzahl <= PARZ_PUNKT_MAX) for (let i = 0; i < anzahl; i++) d[teil[i] * 4 + 3] = 0;
-  }
-}
+/* PARZ_PUNKT_MAX, parzPunkteWeg, parzFuellungWeg und parzFaerbenDaten stehen seit 11.12.2026 in parz-werk.js
+ * (als Skript vor app.js geladen und zugleich der Worker von ParzWms). */
 
 /* ===================== DOP20 aus allen Ländern, Relief aus zweien =====================
  *
@@ -3912,6 +3873,43 @@ const ParzGruppe = L.LayerGroup.extend({
   bringToFront() { this.eachLayer(l => l.bringToFront()); return this; }
 });
 
+/* Umfärben im Worker (parz-werk.js, 11.12.2026, „Parzellen in Bayern hart unperformant“): Bis dahin holte die
+ * Seite jede Kachel als Bild und färbte sie mit getImageData auf dem Hauptfaden — 4 ms je Kachel am Rechner, am
+ * Handy ein Vielfaches, 20–35 Kacheln je Ansicht, und die Kachel war danach eine Zeichenfläche ohne Grafikchip
+ * (willReadFrequently). Jetzt holt und färbt der Worker, die Seite zeichnet nur noch ein ImageBitmap. Kann der
+ * Browser das nicht (kein OffscreenCanvas im Worker), oder scheitert der Worker, geht es wie früher. */
+const PARZ_WERKE = 2;
+let parzWerke = null, parzWerkAus = !(window.OffscreenCanvas && window.createImageBitmap && window.Worker);
+let parzAuftrag = 0, parzReihum = 0;
+const parzWartet = new Map();
+
+function parzWerkSchicken(nachricht, transfer = []) {
+  if (!parzWerke) {
+    parzWerke = [];
+    for (let i = 0; i < PARZ_WERKE; i++) {
+      const w = new Worker('parz-werk.js');
+      w.onmessage = e => {
+        const f = parzWartet.get(e.data.id);
+        if (!f) { if (e.data.bild) e.data.bild.close(); if (e.data.quelle) e.data.quelle.close(); return; }
+        parzWartet.delete(e.data.id);
+        if (e.data.fehler) f.nein(new Error(e.data.fehler)); else f.ja(e.data);
+      };
+      w.onerror = e => {
+        console.warn('Parzellen, Worker:', e.message || e);
+        parzWerkAus = true;
+        for (const f of parzWartet.values()) f.nein(new Error('Worker'));
+        parzWartet.clear();
+      };
+      parzWerke.push(w);
+    }
+  }
+  return new Promise((ja, nein) => {
+    const id = ++parzAuftrag;
+    parzWartet.set(id, { ja, nein });
+    parzWerke[parzReihum++ % PARZ_WERKE].postMessage({ id, ...nachricht }, transfer);
+  });
+}
+
 const ParzWms = L.TileLayer.WMS.extend({
   // Hier deklariert, sonst hängte Leaflet diese als WMS-Parameter an jede Abfrage
   options: { farbe: [0, 0, 0], punkte: true, nurBayern: true, fuellungWeg: false },
@@ -3919,38 +3917,64 @@ const ParzWms = L.TileLayer.WMS.extend({
   createTile(coords, done) {
     const tile = document.createElement('canvas');
     tile.complete = false;
+    const url = this.getTileUrl(coords);
+    if (parzWerkAus) { this._perBild(tile, url, done); return tile; }
+    parzWerkSchicken({ url, ...this._wahl() }).then(m => {
+      this._hinzeichnen(tile, m);
+      tile.complete = true;
+      done(null, tile);
+    }, err => {
+      // OffscreenCanvas fehlt im Worker (ältere Browser) → ab jetzt wie früher; ein Netzfehler versucht es einmal so
+      if (/OffscreenCanvas|not defined|Worker/.test(err.message)) parzWerkAus = true;
+      this._perBild(tile, url, done);
+    });
+    return tile;
+  },
+
+  _wahl() {
+    return { farbe: this.options.farbe, punkte: this.options.punkte, fuellungWeg: this.options.fuellungWeg };
+  },
+
+  _hinzeichnen(tile, m) {
+    if (tile._quelle && tile._quelle !== m.quelle && tile._quelle.close) tile._quelle.close();
+    tile._quelle = m.quelle;
+    if (tile.width !== m.bild.width) tile.width = m.bild.width;
+    if (tile.height !== m.bild.height) tile.height = m.bild.height;
+    const g = tile.getContext('2d');
+    g.clearRect(0, 0, tile.width, tile.height);
+    g.drawImage(m.bild, 0, 0);
+    m.bild.close();
+  },
+
+  /* Der alte Weg: Bild laden, auf einer Hilfsfläche färben, dann auf die Kachel — die Kachel selbst bleibt
+   * ohne willReadFrequently und damit auf dem Grafikchip. */
+  _perBild(tile, url, done) {
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
       tile.width = img.naturalWidth;
       tile.height = img.naturalHeight;
       tile._quelle = img;
-      this._faerben(tile);
+      this._faerbenHier(tile);
       tile.complete = true;
       done(null, tile);
     };
     img.onerror = err => done(err, tile);
-    img.src = this.getTileUrl(coords);
-    return tile;
+    img.src = url;
   },
 
-  _faerben(tile) {
-    const g = tile.getContext('2d', { willReadFrequently: true });
-    g.clearRect(0, 0, tile.width, tile.height);
-    g.drawImage(tile._quelle, 0, 0);
-    const bild = g.getImageData(0, 0, tile.width, tile.height);
-    const d = bild.data;
-    if (this.options.fuellungWeg) parzFuellungWeg(d);
-    if (!this.options.punkte) parzPunkteWeg(d, tile.width, tile.height);
-    const [r, gr, b] = this.options.farbe;
-    for (let i = 0; i < d.length; i += 4) {
-      if (!d[i + 3]) continue;
-      const t = d[i] / 255;          // 0 = Linie, 1 = Weiß
-      d[i] = r + (255 - r) * t;
-      d[i + 1] = gr + (255 - gr) * t;
-      d[i + 2] = b + (255 - b) * t;
-    }
+  _faerbenHier(tile) {
+    const q = tile._quelle, w = tile.width, h = tile.height;
+    const hilf = parzHilfsflaeche(w, h), g = hilf.getContext('2d', { willReadFrequently: true });
+    g.clearRect(0, 0, w, h);
+    g.drawImage(q, 0, 0);
+    const bild = g.getImageData(0, 0, w, h);
+    const o = this.options;
+    parzFaerbenDaten(bild.data, w, h, o.farbe, o.punkte, o.fuellungWeg);
     g.putImageData(bild, 0, 0);
+    const z = tile.getContext('2d');
+    z.clearRect(0, 0, w, h);
+    z.drawImage(hilf, 0, 0);
   },
 
   punkteSetzen(an) {
@@ -3968,11 +3992,27 @@ const ParzWms = L.TileLayer.WMS.extend({
 
   _neuFaerben() {
     for (const k in this._tiles) {
-      const tile = this._tiles[k].el;
-      if (tile._quelle) this._faerben(tile);
+      const tile = this._tiles[k].el, q = tile._quelle;
+      if (!q) continue;
+      if (!(q instanceof ImageBitmap) || parzWerkAus) {
+        if (q instanceof HTMLImageElement) this._faerbenHier(tile);
+        continue;
+      }
+      // Die Quelle wandert zum Worker und kommt mit dem neuen Bild zurück
+      tile._quelle = null;
+      parzWerkSchicken({ quelle: q, ...this._wahl() }, [q])
+        .then(m => this._hinzeichnen(tile, m), err => console.warn('Parzellen, Umfärben:', err));
     }
   }
 });
+
+let parzHilf = null;
+function parzHilfsflaeche(w, h) {
+  if (!parzHilf) parzHilf = document.createElement('canvas');
+  if (parzHilf.width !== w) parzHilf.width = w;
+  if (parzHilf.height !== h) parzHilf.height = h;
+  return parzHilf;
+}
 
 function hexRgb(hex) {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
@@ -4885,6 +4925,12 @@ const RADAR_BEREICH_MIN = 250000;   // Mercator-Meter: kleiner wird kein Ausschn
 const RADAR_VERSUCHE = 6;     // je Bild: Der DWD antwortet zeitweise jedes dritte Mal mit einem XML-Fehler
 const RADAR_GLEICHZEITIG = 6;  // Abrufe zugleich — HTTP/1.1, mehr lässt der Browser je Server nicht zu
                                // (gemessen 01.11.2026: 37 Bilder mit 3 zugleich 2,4 s, mit 6 1,4 s)
+/* Das Modell höchstens zwei davon, und nach MODELL_WARTEN abbrechen: Am 11.12.2026
+ * kamen die 37 Radarbilder in 2,7 s, die Modellstunden brauchten 8–50 s oder
+ * rissen ab — und belegten alle sechs Verbindungen, sodass nach dem Zoomen auch
+ * das Radar wartete. Auf das Modell wartet jetzt nur noch, wer dorthin schiebt. */
+const MODELL_GLEICHZEITIG = 2;
+const MODELL_WARTEN = 10000;
 const RADAR_GEBIET = [[45.68, 1.47], [56.21, 18.73]];   // Abdeckung laut DescribeCoverage
 
 /* Farbstufen des Dienstes, aus GetLegendGraphic (application/json), mm/h */
@@ -5206,7 +5252,8 @@ function radarBereichPruefen(sicht) {
   if (radarSatzNeu) radarSatzWeg(radarSatzNeu);
   const satz = {
     id: ++radarSatzZahl, bereich: w.bereich, groesse: w.groesse, zelle: w.zelle, geo: null,
-    bilder: new Map(), fluesse: new Map(), offen: new Set(), fehler: new Map(), modell: new Set()
+    bilder: new Map(), fluesse: new Map(), offen: new Set(), fehler: new Map(), modell: new Set(),
+    abbruch: new AbortController()
   };
   radarWerkHolen().postMessage({ art: 'satz', satz: satz.id, ref: radarRef });
   if (radarSatz) radarSatzNeu = satz; else radarSatz = satz;
@@ -5214,6 +5261,7 @@ function radarBereichPruefen(sicht) {
 }
 
 function radarSatzWeg(satz) {
+  satz.abbruch.abort();      // laufende Abrufe freigeben: nur sechs Verbindungen je Server
   for (const tex of satz.bilder.values()) radarTexWeg(tex);
   for (const f of satz.fluesse.values()) radarTexWeg(f.tex);
   satz.bilder.clear();
@@ -5275,9 +5323,10 @@ function radarSatzTraegt(satz, versatz = radarVersatz) {
   return satz.bilder.has(t0) && (f < 1e-3 || satz.bilder.has(t1));
 }
 
-/** Alles geladen, was zu holen geht — erst dann läuft das Abspielen. */
-function radarSatzFertig(satz) {
-  return !!satz && alleZeiten().every(t => satz.bilder.has(t) || (satz.fehler.get(t) || 0) >= RADAR_VERSUCHE);
+/** Alles geladen, was zu holen geht — für das Abspielen nur die drei Stunden
+ *  des Radars; im Modellabschnitt wartet es Bild für Bild (radarSatzTraegt). */
+function radarSatzFertig(satz, zeiten = radarZeiten()) {
+  return !!satz && zeiten.every(t => satz.bilder.has(t) || (satz.fehler.get(t) || 0) >= RADAR_VERSUCHE);
 }
 
 /** Fehlende Zeitpunkte holen, die um den Regler zuerst. */
@@ -5291,7 +5340,14 @@ function radarLaden() {
     .filter(t => !satz.bilder.has(t) && !satz.offen.has(t) && (satz.fehler.get(t) || 0) < RADAR_VERSUCHE &&
       (!modell.has(t) || satz.geo))
     .sort((a, b) => Math.abs(a - jetzt) - Math.abs(b - jetzt));
-  while (satz.offen.size < RADAR_GLEICHZEITIG && fehlt.length) radarBildHolen(satz, fehlt.shift());
+  /* Das Modell erst, wenn jedes Radarbild unterwegs ist — sonst nähmen seine zwei Abrufe dem Radar Verbindungen */
+  let imModell = [...satz.offen].filter(t => modell.has(t)).length;
+  const radarFehlt = fehlt.some(t => !modell.has(t));
+  for (const t of fehlt) {
+    if (satz.offen.size >= RADAR_GLEICHZEITIG) break;
+    if (modell.has(t)) { if (radarFehlt || imModell >= MODELL_GLEICHZEITIG) continue; imModell++; }
+    radarBildHolen(satz, t);
+  }
 }
 
 /* Vorhersagen immer mit ihrem Lauf (REFERENCE_TIME). Ohne ihn wählt der WCS
@@ -5324,7 +5380,8 @@ async function modellBildHolen(satz, t) {
   satz.offen.add(t);
   const lauf = radarModell.lauf, geo = satz.geo;
   try {
-    const r = await fetch(modellUrl(satz, t, lauf), { cache: 'no-store' });
+    const r = await fetch(modellUrl(satz, t, lauf),
+      { cache: 'no-store', signal: AbortSignal.any ? AbortSignal.any([satz.abbruch.signal, AbortSignal.timeout(MODELL_WARTEN)]) : satz.abbruch.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     if (!/tiff/.test(r.headers.get('content-type') || '')) throw new Error('keine TIFF-Antwort');
     const puffer = await r.arrayBuffer();
@@ -5340,7 +5397,7 @@ async function radarBildHolen(satz, t) {
   satz.offen.add(t);
   const ref = radarRef;
   try {
-    const r = await fetch(radarUrl(satz, t, ref), { cache: t > ref ? 'no-store' : 'default' });
+    const r = await fetch(radarUrl(satz, t, ref), { cache: t > ref ? 'no-store' : 'default', signal: satz.abbruch.signal });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     if (!/tiff/.test(r.headers.get('content-type') || '')) throw new Error('keine TIFF-Antwort');
     const puffer = await r.arrayBuffer();
@@ -5353,6 +5410,7 @@ async function radarBildHolen(satz, t) {
 
 function radarBildFehlt(satz, t, err) {
   satz.offen.delete(t);
+  if (satz.abbruch.signal.aborted) return;      // Ausschnitt verworfen
   satz.fehler.set(t, (satz.fehler.get(t) || 0) + 1);
   console.warn('Regenradar', radarIso(t), err);
   // Meist klappt die nächste Anfrage gleich (anderer Server), erst danach länger warten
@@ -5546,6 +5604,7 @@ function radarSetzen() {
   }
   if (leiste) leiste.hidden = false;
   radarLeisteWerte();
+  requestAnimationFrame(radarUntenSetzen);
   clearInterval(radarFrischTimer);
   radarFrischTimer = setInterval(radarFrisch, 60000);
   if ((radarSchicht && map.hasLayer(radarSchicht)) || radarHolt) return;
@@ -5712,10 +5771,11 @@ function radarLeisteWerte() {
     const satz = radarSatzNeu || radarSatz;
     if (!satz) art = 'lädt …';      // noch kein Ausschnitt angefragt
     else {
-      const zeiten = alleZeiten(), da = zeiten.filter(t => satz.bilder.has(t)).length;
-      const aufgegeben = zeiten.every(t => satz.bilder.has(t) || (satz.fehler.get(t) || 0) >= RADAR_VERSUCHE);
+      // Der Anteil des Abschnitts, in dem der Regler steht: Radar oder Modell
+      const zeiten = imModell ? modellZeiten() : radarZeiten(), da = zeiten.filter(t => satz.bilder.has(t)).length;
+      const aufgegeben = radarSatzFertig(satz, zeiten);
       if (da === 0 && aufgegeben) art = 'nicht erreichbar';
-      else if (da < zeiten.length && !aufgegeben) art = `lädt ${Math.round(da / zeiten.length * 100)} %`;
+      else if (da < zeiten.length && !aufgegeben) art = `${imModell ? 'Modell ' : ''}lädt ${Math.round(da / zeiten.length * 100)} %`;
     }
     const tag = new Date(uhrzeit).toDateString() !== new Date().toDateString() ? radarTag.format(uhrzeit).replace('.', '') + ' ' : '';
     html = `<b>${esc(tag + radarUhr.format(uhrzeit))}</b><small>${art}</small>`;
@@ -7467,15 +7527,25 @@ function dwgNachDxf(buf, name) {
   });
 }
 
+/* Eigene Fotos (fotos.js, v195) vorerst aus — so gewünscht 11.12.2026. Der Code bleibt; true holt Öffnen,
+ * Hineinziehen, die Liste und die Erklärung zurück (in index.html dazu accept und hidden von #fotoList, #fotoFine). */
+const FOTOS_AN = false;
+
 async function kmlOeffnen(dateien) {
   let letzte = null, zahl = 0;
+  if (!FOTOS_AN) {
+    const vorher = dateien.length;
+    dateien = dateien.filter(d => !(FOTO_ENDUNG.test(d.name) || /^image\/(?!vnd\.d[xw][fg])/i.test(d.type || '')));
+    if (dateien.length < vorher) toast('Fotos sind vorerst ausgeschaltet.');
+    if (!dateien.length) return;
+  }
 
   /* Bilder gehen an fotos.js (Geotag → Symbol auf der Karte), der Rest wie bisher. Erkannt an Endung/Typ,
    * sonst am Kopf — in der Android-App kommen Dateien über „Öffnen mit“ ohne Typ an. */
   const bilder = [];
-  for (const d of dateien) if (FOTO_ENDUNG.test(d.name) || /^image\/(?!vnd\.d[xw][fg])/i.test(d.type || '') ||
+  if (FOTOS_AN) for (const d of dateien) if (FOTO_ENDUNG.test(d.name) || /^image\/(?!vnd\.d[xw][fg])/i.test(d.type || '') ||
       (!/\.(kml|kmz|gpx|dxf|dwg|csv|txt)$/i.test(d.name) && istFoto(d, await d.slice(0, 12).arrayBuffer()))) bilder.push(d);
-  if (bilder.length) {
+  if (FOTOS_AN && bilder.length) {
     await fotosOeffnen(bilder);
     dateien = dateien.filter(d => !bilder.includes(d));
     if (!dateien.length) return;
@@ -15165,13 +15235,25 @@ function kartePassen(grenzen, o = {}) {
 /** Ränder für Sprechblasen auf der Karte: links die Spalte, oben Suche bzw. Radar, unten was dort steht (Tafeln,
  *  Leisten). Vorher fest 86/24 px — bei offener Laser-Tafel öffnete die Webcam-Blase dahinter (03.12.2026). */
 /* Unterkante der Radarleiste für den Nordpfeil am Handy (style.css, --radar-unten) */
+/* Nicht nur bei Größenänderung der Leiste: Sie steht im Fluss unter der Suchzeile und rutscht mit, wenn sich
+ * darüber etwas ändert (Statusleiste, Suchzeile, Drehen) — dann stand Nord zu weit oben in der Leiste (11.12.2026).
+ * Deshalb auch den Behälter beobachten, aufs Fenster hören und nach dem Einblenden nachmessen. */
+function radarUntenSetzen() {
+  const radarEl = document.getElementById('radar');
+  if (!radarEl || radarEl.hidden) return;
+  const u = Math.round(radarEl.getBoundingClientRect().bottom);
+  if (u) document.documentElement.style.setProperty('--radar-unten', `${u}px`);
+}
 if (window.ResizeObserver) {
   const radarEl = document.getElementById('radar');
-  if (radarEl) new ResizeObserver(() => {
-    const u = radarEl.hidden ? 0 : Math.round(radarEl.getBoundingClientRect().bottom);
-    if (u) document.documentElement.style.setProperty('--radar-unten', `${u}px`);
-  }).observe(radarEl);
+  if (radarEl) {
+    const ro = new ResizeObserver(radarUntenSetzen);
+    ro.observe(radarEl);
+    if (radarEl.parentElement) ro.observe(radarEl.parentElement);
+    if (radarEl.previousElementSibling) ro.observe(radarEl.previousElementSibling);
+  }
 }
+window.addEventListener('resize', () => requestAnimationFrame(radarUntenSetzen));
 
 function blasenRand() {
   let oben = 86;
@@ -18039,9 +18121,9 @@ function bind() {
     if (!zieht(ev)) return;
     ev.preventDefault();      // sonst öffnet der Browser die Datei und die App ist weg
     const dateien = [...ev.dataTransfer.files].filter(f => /\.(kml|kmz|gpx|dxf|dwg|csv|txt)$/i.test(f.name) ||
-      FOTO_ENDUNG.test(f.name) || /^image\//i.test(f.type || ''));
+      (FOTOS_AN && (FOTO_ENDUNG.test(f.name) || /^image\//i.test(f.type || ''))));
     if (dateien.length) kmlOeffnen(dateien);
-    else toast('Nur KML-, KMZ-, GPX-, CSV-, DXF-, DWG-Dateien und Fotos.');
+    else toast(FOTOS_AN ? 'Nur KML-, KMZ-, GPX-, CSV-, DXF-, DWG-Dateien und Fotos.' : 'Nur KML-, KMZ-, GPX-, CSV-, DXF- und DWG-Dateien.');
   });
 
   // WMS: Adresse und Layer merken, Zugangsdaten bleiben beim Browser
@@ -18125,7 +18207,7 @@ function boot() {
   bind();
   routeBinden();
   kmlBoot();      // nebenher: die Karte soll nicht auf den Speicher warten
-  fotoBoot();     // eigene Fotos mit Geotag (fotos.js), ebenfalls nebenher
+  if (FOTOS_AN) fotoBoot();     // eigene Fotos mit Geotag (fotos.js), ebenfalls nebenher
 
   /* Ohne Link startet die Zeile leer, mit Beispielen in Grau. Bis Oktober 2026
    * stand hier die zuletzt gesuchte Strecke — das las sich wie eine Eingabe, die

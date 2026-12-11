@@ -211,6 +211,9 @@ Windys Symbole im Player lassen sich nicht anpassen (fremder Ursprung). Das × i
 
 ## Eigene Fotos mit Geotag (`fotos.js`, 10.12.2026)
 
+**Seit 11.12.2026 ausgeschaltet** (`FOTOS_AN = false` in app.js, auf Wunsch „vorerst weglassen“): kein Öffnen, kein
+Hineinziehen, `#fotoList` und `#fotoFine` hidden, `accept` ohne Bildtypen. Zum Einschalten alle drei Stellen zurück.
+
 Bilder über „Datei öffnen“ oder Hineinziehen: `kmlOeffnen` trennt sie ab (Endung, MIME, sonst Kopf über `istFoto`) und
 gibt sie an `fotosOeffnen`. `fotoExif` liest GPS, Höhe, Blickrichtung und Aufnahmezeit ohne Bibliothek (JPEG-APP1,
 PNG eXIf, WebP-EXIF-Block, sonst Suche nach „Exif\0\0“ für HEIC). Ohne Ort (auch 0/0) kein Import, Meldung mit den
@@ -242,6 +245,9 @@ startet das Menü wie bisher zu. Mit einem Link (`#r=…`) gewinnt die Suche.
   auch fertige Canvas-Kacheln weg. Farbwahl: lange drücken oder Rechtsklick auf *Parzellen*.
   Das Punktraster der Nutzung (2 × 2 px) filtert `parzPunkteWeg` heraus; `punkte` steht deshalb wie
   `farbe` in `options`.
+  **Seit 11.12.2026 färbt `parz-werk.js`** (Worker, holt und färbt, schickt ImageBitmap; dieselbe Datei steht als Skript
+  vor app.js und liefert dort `parzFaerbenDaten` für den Rückweg ohne OffscreenCanvas). Auf dem Hauptfaden war es zu träge
+  (am Rechner 4 ms je Kachel, Kachel ohne Grafikchip). Ergebnis bitgleich zum alten Weg, auch nach dem Umfärben.
 - **Regenradar** (`radar…` in `app.js`, `radar-werk.js`): seit 13.10.2026 **Zahlen statt Bilder** —
   WCS-GeoTIFF (Float32, mm je 5 min, × 12 = mm/h) statt WMS-Kacheln, damit der Zeitregler gleitet
   wie in WarnWetter: Der Worker schätzt je Paar, wohin der Regen zieht, der Shader (`RADAR_FS`)
@@ -608,7 +614,11 @@ Nutzers, ~890 Objekte, und Abstecken mit vorgetäuschtem Standort). KML-Namen br
   Radarsatzes gerechnet und durch 12 geteilt (`modellUmrechnen`) — deshalb erst laden, wenn `satz.geo`
   steht. Bilder liegen mit im Satz (`satz.modell` merkt, welche), Paare über `radarPaar` (t0/t1), Bewegung
   nur bei 5 min Abstand. Regler: Positionen −60…120 = Minuten, dahinter `MODELL_BREITE` Einheiten
-  (`radarPosZuVersatz`). Abspielen steht, solange ein Satz lädt (`radarSatzFertig`), auch nach dem Zoomen.
+  (`radarPosZuVersatz`). Abspielen wartet nur auf die drei Radarstunden (`radarSatzFertig` ohne Modell, seit 11.12.2026);
+  das Modell lädt erst, wenn jedes Radarbild unterwegs ist, höchstens `MODELL_GLEICHZEITIG` zugleich, Abbruch nach
+  `MODELL_WARTEN` — der DWD brauchte für Modellstunden 8–50 s und belegte sonst alle sechs Verbindungen. Ein verworfener
+  Satz bricht seine Abrufe ab (`satz.abbruch`). Leiste seit 11.12.2026 dreizeilig im Raster: Regler und Skala gleich breit.
+  Der DWD-GeoServer hat keinen Niederschlag aus ICON-D2 (nur ICON-EU, 6,5 km) — darum gröber als WarnWetter.
 - Gleisweg und Streckenlinie werden nicht mehr gezeichnet (`zeichneGleiswegNeu` räumt nur noch weg).
 - **Radarleiste, Aussehen (01.11.2026 abgestimmt):** Abspielknopf rund und in `--accent` gefüllt. Zeitspur
   ein Verlauf mit harten Stufen (`--spur`) in drei Grautönen — Messung, Radarvorhersage, Modell; **kein

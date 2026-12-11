@@ -445,9 +445,9 @@
         <button id="kmlAdd" class="seg-btn" type="button" data-ik="ordner">Datei öffnen</button>
       </div>
       <input id="kmlFile" type="file" multiple hidden
-             accept=".kml,.kmz,.gpx,.csv,.txt,.dxf,.dwg,.jpg,.jpeg,.heic,.heif,.png,.webp,image/jpeg,image/heic,image/heif,image/png,image/webp,text/csv,image/vnd.dxf,application/dxf,image/vnd.dwg,application/acad,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/gpx+xml">
+             accept=".kml,.kmz,.gpx,.csv,.txt,.dxf,.dwg,text/csv,image/vnd.dxf,application/dxf,image/vnd.dwg,application/acad,application/vnd.google-earth.kml+xml,application/vnd.google-earth.kmz,application/gpx+xml">
       <div id="kmlList" class="kml-list"></div>
-      <div id="fotoList" class="kml-list"></div>
+      <div id="fotoList" class="kml-list" hidden></div><!-- Fotos vorerst aus (FOTOS_AN in app.js) -->
 
       <div class="seg" role="group" aria-label="Beschriftung">
         <button class="seg-btn" type="button" id="kmlNamenBtn" data-ik="etikett">Namen auf der Karte</button>
@@ -459,7 +459,7 @@
       ausschalten. Das Symbol links öffnet Farbe und Form, die beiden Knöpfe rechts zoomen auf die
       Datei bzw. nehmen sie aus der Liste. Ein Tipp auf ein Objekt zeigt Name, Beschreibung und
       Zusatzdaten.</p>
-      <p class="fine"><strong>Fotos.</strong> Bilder mit Geotag (JPEG, HEIC, PNG, WebP) erscheinen an ihrer
+      <p class="fine" id="fotoFine" hidden><strong>Fotos.</strong> Bilder mit Geotag (JPEG, HEIC, PNG, WebP) erscheinen an ihrer
       Aufnahmestelle, ein Tipp aufs Symbol zeigt das Bild, ein Tipp aufs Bild zeigt es groß. Ohne Geotag
       kommt eine Meldung. Abgelegt wird eine verkleinerte Fassung auf dem Gerät.</p>
       <p class="fine"><strong>Abstecken.</strong> Ein Tipp auf einen Punkt der Datei, dann
@@ -763,6 +763,7 @@
 <!-- Kilometrierung nach DB InfraGO: erste Quelle für km ↔ Lage, die OSM-Steine sind der Rückfall -->
 <script src="infrago.js"></script>
 <script src="fotos.js"></script>
+<script src="parz-werk.js"></script>
 <script src="app.js"></script>
 <script src="tour.js"></script>
 </body>
