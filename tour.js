@@ -87,8 +87,8 @@ const TOUR_SCHRITTE = [
     titel: 'Das Ergebnis',
     text: 'Hier steht, wo der Kilometer liegt — mit der Genauigkeit und der Geländehöhe. Oben neben dem × ' +
       'das i für Koordinate und Herkunft der Rechnung und Teilen. Darunter Google Maps, die Route mit dem ' +
-      'Auto und der orange Knopf für das Profil am Gleis. Die Kilometer der Strecke stehen beschriftet auf ' +
-      'der Karte.',
+      'Auto, der orange Knopf für das Profil am Gleis und, wo es Laserpunkte gibt, „3D“. Die Kilometer der ' +
+      'Strecke stehen beschriftet auf der Karte.',
     ziel: () => tourSichtbar('#bottom'),
     vorher: async lauf => {
       if ($('#q').value.trim() !== TOUR_BEISPIEL) await tourTippen(TOUR_BEISPIEL, lauf);
@@ -103,14 +103,19 @@ const TOUR_SCHRITTE = [
     /* Mit der Maus gibt es keinen langen Druck, nur den Rechtsklick */
     get titel() { return matchMedia('(pointer: fine)').matches ? 'Rechtsklick setzt einen Punkt' : 'Lange drücken setzt einen Punkt'; },
     text: (matchMedia('(pointer: fine)').matches ? 'Ein Rechtsklick auf die Karte' : 'Lange auf die Karte drücken') +
-      ' setzt einen Punkt — mit Koordinate, ' +
-      'Google Maps, „Kilometer bestimmen" und der Route mit dem Auto. Ein kurzer Tipp tut absichtlich nichts: Im Gelände tippt ' +
-      'man oft aus Versehen.',
+      ' setzt einen Punkt — mit Koordinate, Höhe, Google Maps, der Route mit dem Auto und, wo es Laserpunkte ' +
+      'gibt, „In 3D“. Liegt eine Strecke nah, stehen Strecke und Kilometer gleich darin; „Aufs Gleis“ öffnet ' +
+      'dann das Ergebnis an der Strecke, sonst sucht „Kilometer“ die nächste. Ein kurzer Tipp tut absichtlich ' +
+      'nichts: Im Gelände tippt man oft aus Versehen.',
     ziel: () => tourSichtbar('.leaflet-popup'),
     vorher: async () => {
       const c = map.getCenter();
       merkPunkt(c.lat, c.lng);
       await tourWarte(350);          // die Karte schiebt die Blase notfalls ins Bild
+      /* Die Zeile „Strecke · km“ kommt erst nach der Rechnung, die Blase wächst und rückt dann —
+       * so lange warten (höchstens 3 s, ohne Strecke in der Nähe bleibt sie leer) */
+      const zeile = document.querySelector('.leaflet-popup [data-merkkmzeile]');
+      if (zeile && await tourBis(() => !zeile.hidden || !zeile.isConnected, 3000)) await tourWarte(350);
     },
     nachher: () => map.closePopup()  // schließt die Blase und nimmt den Punkt mit
   },
@@ -168,7 +173,7 @@ const TOUR_SCHRITTE = [
   {
     titel: 'Genauer erklärt',
     text: 'Dieses ? steht oben in jeder Werkzeugleiste — bei Profil, Profilmappe, Polygon, Abstand, ' +
-      'Abstecken, Route und Laserpunkten. Es geht die Leiste Knopf für Knopf durch, genau so wie diese Tour.',
+      'Route und Laserpunkten. Es geht die Leiste Knopf für Knopf durch, genau so wie diese Tour.',
     ziel: () => tourSichtbar('#bottom [data-hilfe]'),
     mitProfil: true,
     nachher: () => { if (profModus) profEnde(); }
@@ -669,6 +674,13 @@ async function tourZeigen(i) {
   $('#tour').classList.remove('laeuft');
   if (ersatz) $('#tourText').textContent = ersatz;
   tourLage();
+  /* Nach der Vorführung rückt das Ziel manchmal noch (die Sprechblase eines gesetzten Punkts, wenn
+   * Höhe und „Strecke · km“ nachkommen und die Karte sie ins Bild schiebt): noch 2 s mitlaufen */
+  for (let k = 0; k < 8; k++) {
+    await tourWarte(250);
+    if (lauf !== tourLauf) return;
+    tourLage();
+  }
 }
 
 function tourTaste(ev) {

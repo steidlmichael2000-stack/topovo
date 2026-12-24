@@ -446,7 +446,8 @@ erklärt die Tour eine App, die es so nicht mehr gibt.
 
 - Das ? macht den ©-Kasten 21 px breiter; die Grenze für die Ecken-Anordnung (1010 px) hängt daran.
 - **Werkzeug-Touren** (`HILFE` in `tour.js`, Knopf `hilfeKnopf` in `app.js`): das ? links neben dem ×
-  in den Leisten von Profil, Profilmappe, Polygon, Live, Abstecken, Route und Laserpunkte. Die Schritte zielen auf
+  in den Leisten von Profil, Profilmappe, Polygon, Live, Abstecken, Route und Laserpunkte (Abstecken ist seit
+  v191 nicht mehr zu erreichen — `HILFE.abstecken` bleibt, die Haupttour nennt es nicht mehr). Die Schritte zielen auf
   Elemente der Leisten (`#profBild`, `.prof-ebenen`, `#profWeite`, `#mappeText`, `.ab-richtung` …).
   Wer eine Leiste umbaut, zieht `HILFE` nach — Schritte ohne Ziel fallen still heraus, ein
   umbenanntes Element fehlt dann in der Erklärung, ohne dass es auffällt.
