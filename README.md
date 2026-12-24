@@ -143,7 +143,7 @@ Photon nicht antwortet — beides OpenStreetMap-Daten, beides nur mit Netz. Die 
 kommen über die OpenRailwayMap-API. Eine eigene Betriebsstellensuche im Menü gibt es nicht mehr:
 Die Zeile oben kann dasselbe und mehr.
 
-Eingabe: `12,5` oder `12.5`, auch Hektometer-Schreibweise `14+250` (= km 14,250).
+Eingabe: `12,5` oder `12.5`, auch Hektometer-Schreibweise `14+250` (= km 14,250) oder `12,3+45` (= km 12,345).
 Nur die Streckennummer ohne Kilometer zeigt den Streckenverlauf.
 
 **Lange drücken setzt einen Punkt** (am Rechner die rechte Maustaste). Es erscheint eine
@@ -1124,9 +1124,9 @@ was nicht zustande kommt (kein Gleisverlauf, außerhalb Bayerns), steht danach u
 Neustart war sie leer.
 
 **DB_REF.** ETRS89 → DB_REF mit der Umkehrung von EPSG:5826 („DB_REF to ETRS89 (1)", Coordinate
-Frame, 7 Parameter), dann Gauß-Krüger auf dem Bessel-Ellipsoid im 3°-Streifen 3 (9° O) bzw. 4
-(12° O). Die Streifengrenze bei 10,5° O läuft mitten durch Bayern; bis 0,5° daneben stehen beide
-Streifen da. Gegen proj4 2.6.2 mit denselben Parametern auf 0,6 mm geprüft
+Frame, 7 Parameter), dann Gauß-Krüger auf dem Bessel-Ellipsoid im 3°-Streifen 2 (6° O), 3 (9° O)
+oder 4 (12° O). Die Streifengrenzen bei 7,5° O und 10,5° O laufen mitten durch NRW und Bayern; bis 0,5°
+daneben stehen beide Streifen da. Gegen proj4 2.6.2 mit denselben Parametern auf 0,6 mm geprüft
 (`node werkzeug/dbref-pruefen.mjs`). Die Koordinaten stehen auf ganze Meter — die Lage selbst ist
 nur so genau wie die Gleislage aus OpenStreetMap.
 

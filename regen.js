@@ -33,7 +33,14 @@ const VOLL_VS = `varying vec2 vUv; void main() { vUv = uv; gl_Position = vec4(po
  * dort fließt Wasser ab und ist aus dem Ausschnitt verschwunden.
  * Reibung nach Manning, halb implizit: Ohne sie schießt eine dünne
  * Wasserhaut reibungsfrei den Hang hinab, und in 10 min war der halbe Regen
- * aus dem Ausschnitt. n (s/m^⅓) um 0,05 für Acker und Wiese. */
+ * aus dem Ausschnitt. n (s/m^⅓) um 0,05 für Acker und Wiese.
+ * Der Antrieb ist G · Tiefe · Gefälle (24.12.2026): Bis v196 stand dort die Zellgröße statt der Tiefe, wie im
+ * Röhrenmodell ohne Reibung — das Wasser lief damit bis zu achtmal zu flach und viel zu schnell ab (Rampe 1 %,
+ * 170 m, 45,5 mm/h: 2–4 mm statt 16,5 mm nach Manning), und ab rund 320 m Seite schwang es auf und stand in
+ * Mulden doppelt so hoch. TIEFE_MAX deckelt den Antrieb, damit der feste Zeitschritt (0,2 · Zelle) auch in
+ * tiefem Wasser unter der Grenze bleibt; der Ruhespiegel ändert sich dadurch nicht, tiefes Wasser gleicht
+ * sich nur etwas langsamer aus. */
+const TIEFE_MAX = 0.5;          // m
 const FLUSS_FS = `
   precision highp float;
   uniform highp sampler2D H, W, F;
@@ -56,7 +63,7 @@ const FLUSS_FS = `
     vec4 tiefe = max(vec4(0.5 * w) + 0.5 * vec4(nl.y, nr.y, nu.y, no.y), vec4(0.001));
     vec4 v = f / (l * tiefe);
     vec4 reibung = vec4(1.0) + dt * G * manning * manning * abs(v) / pow(tiefe, vec4(4.0 / 3.0));
-    f = max(vec4(0.0), (f + dt * G * l * (vec4(s) - spiegel)) / reibung);
+    f = max(vec4(0.0), (f + dt * G * min(tiefe, vec4(${TIEFE_MAX.toFixed(2)})) * (vec4(s) - spiegel)) / reibung);
     float raus = (f.x + f.y + f.z + f.w) * dt;
     // Nicht mehr hinaus, als in der Zelle steht
     if (raus > 0.0) f *= min(1.0, w * l * l / raus);
@@ -311,7 +318,9 @@ export function regenAnlegen({ renderer, d, seite, tiefeUniforms, lichtRichtung,
   });
   let fA = ziel(), fB = ziel(), wA = ziel(), wB = ziel();
 
-  const dt = 0.2 * res;               // s — sicher unter der Grenze für 1 m tiefes Wasser
+  /* s. Grenze: dt < res / √(4 · G · TIEFE_MAX) = 0,226 · res — die beiden Röhren zwischen zwei Zellen (hin und
+   * zurück) werden beide angetrieben, deshalb 4 statt 2 */
+  const dt = 0.2 * res;
   const flussMat = new THREE.ShaderMaterial({
     vertexShader: VOLL_VS, fragmentShader: FLUSS_FS, depthTest: false, depthWrite: false, blending: THREE.NoBlending,
     uniforms: { H: { value: hTex }, W: { value: null }, F: { value: null }, dt: { value: dt }, l: { value: res },

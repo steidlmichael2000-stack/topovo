@@ -5,7 +5,7 @@
  * neue Version sofort ankommt statt hinter einem alten Cache zu hängen.
  */
 
-const VERSION = 'v196';
+const VERSION = 'v197';
 const SHELL = `topovo-shell-${VERSION}`;
 const TILES = `topovo-tiles-${VERSION}`;
 const DATA = `topovo-data-${VERSION}`;
@@ -31,8 +31,14 @@ const SHELL_FILES = [
 const TILE_HOSTS = ['tile.openstreetmap.org', 'tiles.openrailwaymap.org',
   'geoservices.bayern.de', 'owsproxy.lgl-bw.de', 'www.wms.nrw.de', 'opendata.lgln.niedersachsen.de',
   'www.gds-srv.hessen.de', 'geo4.service24.rlp.de', 'geoportal.saarland.de', 'www.geoproxy.geoportal-th.de',
-  'geodienste.sachsen.de', 'www.geodatenportal.sachsen-anhalt.de', 'isk.geobasis-bb.de', 'gdi.berlin.de',
-  'www.geodaten-mv.de', 'dienste.gdi-sh.de', 'geodienste.bremen.de', 'geodienste.hamburg.de'];
+  'geodienste.sachsen.de', 'isk.geobasis-bb.de', 'gdi.berlin.de',
+  'www.geodaten-mv.de', 'dienste.gdi-sh.de', 'geodienste.bremen.de', 'geodienste.hamburg.de',
+  'services.cuzk.gov.cz', 'mapsneu.wien.gv.at'];
+/* Zwei Hosts nur zum Teil: Beim ČÚZK liegen unter demselben Namen die Höhen-TIFFs (exportImage, je 3,4 MB), beim eigenen
+ * Worker Höhen und Laser. Kartenkacheln sind nur der WMS und das Luftbild Sachsen-Anhalt (/dop-st). */
+const istKachel = url => TILE_HOSTS.some(h => url.hostname === h || url.hostname.endsWith('.' + h))
+  || (url.hostname === 'ags.cuzk.gov.cz' && url.pathname.endsWith('/WMSServer'))
+  || (url.hostname.startsWith('trackpilot-hoehen.') && url.pathname === '/dop-st');
 const MAX_TILES = 600;
 
 /* Die Netzkacheln unter netz/ ändern sich nur, wenn werkzeug/netz-bauen.py neu
@@ -237,7 +243,7 @@ self.addEventListener('fetch', event => {
     event.respondWith(beschreibung
       ? vorratDannNetz(event, request, DATA, MAX_DATA)
       : cacheFirst(event, request, TILES, MAX_TILES));
-  } else if (TILE_HOSTS.some(h => url.hostname === h || url.hostname.endsWith('.' + h))) {
+  } else if (istKachel(url)) {
     event.respondWith(cacheFirst(event, request, TILES, MAX_TILES));
   } else if (url.hostname === 'api.openrailwaymap.org') {
     event.respondWith(networkFirst(event, request, DATA, false, MAX_DATA));

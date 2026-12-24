@@ -620,7 +620,7 @@ Nutzers, ~890 Objekte, und Abstecken mit vorgetäuschtem Standort). KML-Namen br
   `MODELL_WARTEN` — der DWD brauchte für Modellstunden 8–50 s und belegte sonst alle sechs Verbindungen. Ein verworfener
   Satz bricht seine Abrufe ab (`satz.abbruch`). Leiste seit 11.12.2026 dreizeilig im Raster: Regler und Skala gleich breit.
   Der DWD-GeoServer hat keinen Niederschlag aus ICON-D2 (nur ICON-EU, 6,5 km) — darum gröber als WarnWetter.
-- Gleisweg und Streckenlinie werden nicht mehr gezeichnet (`zeichneGleiswegNeu` räumt nur noch weg).
+- Gleisweg und Streckenlinie werden nicht mehr gezeichnet (die Reste davon sind seit 24.12.2026 entfernt).
 - **Radarleiste, Aussehen (01.11.2026 abgestimmt):** Abspielknopf rund und in `--accent` gefüllt. Zeitspur
   ein Verlauf mit harten Stufen (`--spur`) in drei Grautönen — Messung, Radarvorhersage, Modell; **kein
   Orange** (abgelehnt). Darunter Marken −1 h / jetzt / +2 h / Ende (`radarMarken`). Legende in den **vollen**
@@ -991,7 +991,7 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   (`.regen-tafel-offen`: Kennzahlen unten und Standort dann aus). Keine Meldung „Bewuchs ausgeblendet“ mehr.
   Am Handy bleibt das Luftbild fürs Gelände auf 1536 px verkleinert. Am Xiaomi am 01.12.2026 geprüft: `EXT_color_buffer_float` da (Mali-G925), 86 Bilder/s im Regen, Bedienung mit dem Finger
   (Start, Klappen, Pause, Von vorn, Überhöhung beim Rollen, Beenden) in Ordnung; iPhone offen. Auf 586_5491 „Tiefste Stelle“ 425 cm (wie
-  die 3,46 m auf 614_5478 ungeklärt). Höhenraster aus den Bodenpunkten (0,5 m, höchstens 500 Zellen je Seite), Lücken gefüllt, einmal
+  die 3,46 m auf 614_5478) mit dem Rechenfehler bis v196 gemessen, siehe „Durchsicht 24.12.2026“. Höhenraster aus den Bodenpunkten (0,5 m, höchstens 500 Zellen je Seite), Lücken gefüllt, einmal
   geglättet. **Kreis/Polygon** (v178, Nutzer bemerkte Quadrat-Gelände um den Kreis): `regenAnlegen({ umriss })`
   setzt die Maske (`bereichSetzen`, Ecken als `{x, y}`!); außerhalb kein Regen, Wasser dort wird null (= abgeflossen),
   Gelände wird außerhalb nicht gezeichnet (vorher regnete es aufs ganze Quadrat aus aufgefülltem Gelände). Gebäude als Hindernis aus den **LoD2-Grundrissen** (Dachringe gerastert, bis zum First) — so vom
@@ -1083,6 +1083,23 @@ CSP verbietet `fetch('blob:…')`; die Brücke merkt sich Blobs deshalb in `URL.
 Prüfen per USB: `adb reverse tcp:5190 tcp:5190`, Seite über CDP `Page.navigate` umstellen (ein `location.href` aus der Seite
 öffnet den externen Browser), vorher `Network.clearBrowserCache`.
 
+## Durchsicht 24.12.2026 — was seitdem anders ist
+
+- **Regenformel** (`regen.js`, `FLUSS_FS`): Antrieb mit der Wassertiefe statt der Zellgröße, gedeckelt bei `TIEFE_MAX`.
+  Wasser steht jetzt tiefer und läuft langsamer ab. Zeitschritt und Deckel hängen zusammen, nicht einzeln ändern.
+- **`tests/rechnen.test.mjs`** prüft die Umrechnungen (Kilometerschreibweise, CSV-Kopf, DXF …) ohne Browser.
+- **Netz weg heißt nicht „gibt es nicht“:** Streckennetz-Kacheln und InfraGO versuchen es nach `IFG_PAUSE_MS` erneut, nichts
+  merkt sich einen Netzfehler für die ganze Sitzung.
+- **Überholte Antworten** werden verworfen (`streckeLauf` für die Suche). `DopWms`/`ParzWms` brechen Kacheln ab, die beim
+  Zoomen niemand mehr braucht (`_ab`), der Worker `parz-werk.js` bekommt dafür `{ab:id}`.
+- **Radar-Abspielen** überspringt Zeitpunkte, die der DWD endgültig nicht hergibt (`radarAufgegeben`, `radarWeiterAb`).
+- **Eigener Layer** mit unbekanntem Platzhalter wird abgelehnt (`kachelVorlage`); vorher startete die App danach nicht mehr.
+- **Laserpunkte:** Stirbt der Worker, kommt eine Meldung (`laserWerk.onerror`). Topovo und PW-Viewer haben eigene Schlüssel
+  für die Einstellungen (`EINST_SCHLUESSEL` in `laser.js`), weil beide auf derselben Herkunft liegen.
+- **Proxy** (`werkzeug/proxy/worker.js`, `dopSt`): Fehlerantworten nicht mehr 24 h im Cache. Wirkt erst, wenn der Code im
+  Cloudflare-Dashboard eingefügt ist.
+- **Android 1.9:** Zufallswort für die Brücke, siehe `android/README.md`. `app.js` läuft mit alter und neuer APK.
+
 ## Beim Deployen
 
 **Seit 01.11.2026 erst lokal:** Änderungen nicht gleich pushen. Der Nutzer sieht sie in seinem Firefox
@@ -1100,6 +1117,6 @@ Unter Node 18 laden `radar-pruefen.mjs` (radar-werk.js als ESM) und Prüfung 8 i
 (`deflate-raw`) nicht — dafür Node ≥ 22 nehmen. Weicht Berchtesgaden in `hoehen-pruefen.mjs` ab, meldet
 die Prüfung HINWEIS: Die BVV hat dort XYZ und Höhendienst am 29.10.2026 erneuert, das TIFF noch nicht.
 
-Vorher `node --test tests/robustheit.test.mjs` (Service Worker, WMS, KMZ; von
-Codex übernommen) und nach Änderungen an `hoehen.js` `node werkzeug/hoehen-pruefen.mjs`,
+Vorher `node --test tests/` (`robustheit`: Service Worker, WMS, KMZ, von Codex übernommen; `rechnen`:
+Umrechnungen) und nach Änderungen an `hoehen.js` `node werkzeug/hoehen-pruefen.mjs`,
 an `radar-werk.js` `node werkzeug/radar-pruefen.mjs`.

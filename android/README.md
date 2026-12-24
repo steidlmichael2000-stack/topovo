@@ -12,6 +12,8 @@ bisher, die APK muss nur neu, wenn sich hier etwas ändert.
 - Downloads (`a[download]` mit blob:) und `navigator.share` kann der WebView nicht — app.js reicht
   die Dateien in 3-MB-Stücken als Base64 an die Brücke (`beginn`/`teil`/`ende`), gespeichert unter
   Downloads (MediaStore) bzw. geteilt über `Teilen.java` (eigener ContentProvider statt AndroidX).
+- **Zufallswort** (1.9): Die Brücke steht auch im Windy-Rahmen. `beginnArt`, `eingang*` und `teilenText` verlangen deshalb als
+  ersten Wert `window.androidGeheim`, das die App nur dem Hauptrahmen gibt (`geheimSenden`). `app.js` kann beides, mit und ohne.
 - „Öffnen mit“ und Teilen an Topovo (KML, KMZ, GPX, DXF; Filter nach MIME, auch octet-stream/XML, weil
   Android die Typen oft nicht kennt): `eingangAufnehmen` liest die Datei sofort (bis 100 MB), die Seite holt
   sie über `eingang`/`eingangTeil`/`eingangFertig` ab (`androidEingang` in app.js) → `kmlOeffnen`.

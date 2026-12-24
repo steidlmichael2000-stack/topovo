@@ -460,13 +460,16 @@ const LGL_STUECK = 384 * 1024, LGL_PARALLEL = 8;
 async function zipEintrag(url, e, strom = false) {
   const laenge = 30 + 1024 + e.gepackt;
   const roh = new Uint8Array(laenge);
-  const stuecke = Array.from({ length: Math.ceil(laenge / LGL_STUECK) }, (_, i) => i * LGL_STUECK);
+  /* Geteilt wird nur, was es sicher gibt; die Luft hängt am letzten Stück. Sonst konnte beim letzten Eintrag
+   * eines Archivs ein Stück hinter dem Dateiende beginnen — HTTP 416, und das ganze Profil scheiterte. */
+  const anzahl = Math.ceil((30 + e.gepackt) / LGL_STUECK);
+  const stuecke = Array.from({ length: anzahl }, (_, i) => [i * LGL_STUECK, i === anzahl - 1 ? laenge - i * LGL_STUECK : LGL_STUECK]);
   let ende = laenge;      // am Dateiende liefert der Server weniger als erbeten
-  await hoehenParallel(stuecke, LGL_PARALLEL, async von => {
-    const b = await hoehenHolen(url, e.ort + von, Math.min(LGL_STUECK, laenge - von));
+  await hoehenParallel(stuecke, LGL_PARALLEL, async ([von, lang]) => {
+    const b = await hoehenHolen(url, e.ort + von, lang);
     if (!b) throw new Error('Höhendaten: ZIP-Datei verschwunden');
     roh.set(b, von);
-    if (b.byteLength < Math.min(LGL_STUECK, laenge - von)) ende = Math.min(ende, von + b.byteLength);
+    if (b.byteLength < lang) ende = Math.min(ende, von + b.byteLength);
   });
   const dv = new DataView(roh.buffer, roh.byteOffset, roh.byteLength);
   if (dv.getUint32(0, true) !== 0x04034b50) throw new Error('Höhendaten: ZIP-Eintrag beschädigt');
@@ -908,18 +911,10 @@ async function hoehenWerteArt(art, ost, nord, verfahren, teil, staende = null) {
   const aus = new Float32Array(anzahl).fill(NaN);
   if (!anzahl) return aus;
 
-  /* Wie das Raster liegt, steht erst im Kopf einer Kachel. */
-  if (!def.schema) {
-    const versucht = new Set();
-    for (let i = 0; i < anzahl && !def.schema && versucht.size < 8; i++) {
-      const km = npx * res;      // Kantenlänge einer Kachel (Sachsen 2 km)
-      const s = `${Math.floor(ost[i] / km)}_${Math.floor(nord[i] / km)}`;
-      if (versucht.has(s)) continue;
-      versucht.add(s);
-      await hoehenKachel(art, Math.floor(ost[i] / km), Math.floor(nord[i] / km), teil);
-    }
-    if (!def.schema) return aus;
-  }
+  /* Wie das Raster liegt, ist bei allen Arten gleich, und jede Kachel wird beim Lesen darauf geprüft.
+   * Bis v196 wurde es an den ersten acht Kacheln abgelesen: Lagen die alle im Nachbarland, blieb der
+   * ganze Schnitt leer, auch dort, wo es Höhen gibt. */
+  if (!def.schema) def.schema = { versatz: 0.5, links: 0, oben: npx - 1 };
   const { versatz: v, links, oben } = def.schema;
   const ort = (C, R) => {
     const e = Math.floor((C - links) / npx), n = Math.floor((R - oben + npx - 1) / npx);

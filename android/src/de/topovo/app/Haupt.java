@@ -62,6 +62,9 @@ public class Haupt extends Activity {
     GeolocationPermissions.Callback ortRueckruf;
     String ortHerkunft;
     boolean geladen;
+    /** Zufallswort für die Brücke: addJavascriptInterface gilt auch in fremden Rahmen (Windy-Player). Wer schreiben oder
+     *  übergebene Dateien lesen will, muss es mitgeben; bekommen hat es nur die Seite im Hauptrahmen (geheimSenden). */
+    final String geheim = new java.math.BigInteger(130, new java.security.SecureRandom()).toString(32);
     /** Mit „Öffnen mit“ oder Teilen übergebene Dateien, bis die Seite sie abholt (androidEingang in app.js) */
     final ArrayList<Object[]> eingang = new ArrayList<>();
     static final int EINGANG_MAX = 100_000_000;   // wie KML_MAX_DATEI in app.js
@@ -130,7 +133,11 @@ public class Haupt extends Activity {
             }
 
             @Override
+            public void onPageCommitVisible(WebView v, String url) { geheimSenden(); }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
+                geheimSenden();
                 raenderSenden();
                 geladen = true;
                 synchronized (eingang) { if (!eingang.isEmpty()) eingangMelden(); }
@@ -282,6 +289,11 @@ public class Haupt extends Activity {
         web.post(() -> web.evaluateJavascript("window.androidEingang&&window.androidEingang()", null));
     }
 
+    /** evaluateJavascript läuft nur im Hauptrahmen, und dort steht immer Topovo (shouldOverrideUrlLoading). */
+    void geheimSenden() {
+        if (web == null) return;
+        web.evaluateJavascript("window.androidGeheim='" + geheim + "'", null);
+    }
     void raenderSenden() {
         if (web == null) return;
         String js = String.format(Locale.ROOT,
@@ -375,7 +387,8 @@ public class Haupt extends Activity {
     /** Was die Seite aufrufen kann (window.TopovoAndroid). Läuft nicht im UI-Faden. */
     class Bruecke {
         final HashMap<Integer, Ausgabe> offen = new HashMap<>();
-        int naechste = 1;
+        final java.security.SecureRandom zufall = new java.security.SecureRandom();   // Nummern nicht erratbar (teil, ende)
+        boolean fremd(String wort) { return !geheim.equals(wort); }
 
         class Ausgabe {
             OutputStream aus;
@@ -403,7 +416,8 @@ public class Haupt extends Activity {
 
         /** Liste der übergebenen Dateien als JSON [{"name":…,"groesse":…}], Reihenfolge = Index */
         @JavascriptInterface
-        public String eingang() {
+        public String eingang(String wort) {
+            if (fremd(wort)) return "[]";
             StringBuilder j = new StringBuilder("[");
             synchronized (eingang) {
                 for (int k = 0; k < eingang.size(); k++) {
@@ -416,7 +430,8 @@ public class Haupt extends Activity {
         }
 
         @JavascriptInterface
-        public String eingangTeil(int k, int von, int laenge) {
+        public String eingangTeil(String wort, int k, int von, int laenge) {
+            if (fremd(wort)) return "";
             synchronized (eingang) {
                 if (k < 0 || k >= eingang.size()) return "";
                 byte[] b = (byte[]) eingang.get(k)[1];
@@ -427,23 +442,25 @@ public class Haupt extends Activity {
 
         /** Die ersten n Einträge sind abgeholt */
         @JavascriptInterface
-        public void eingangFertig(int n) {
+        public void eingangFertig(String wort, int n) {
+            if (fremd(wort)) return;
             synchronized (eingang) { for (int k = 0; k < n && !eingang.isEmpty(); k++) eingang.remove(0); }
         }
 
-        /** Wie beginn, aber mit Art: "download", "teilen" oder "ansehen" (1.7, 03.12.2026 gewünscht: das PDF
+        /** Neue Datei, Art: "download", "teilen" oder "ansehen" (1.7, 03.12.2026 gewünscht: das PDF
          *  erst ansehen, nicht gleich teilen). "ansehen" schreibt wie "teilen" in cache/teilen/ und öffnet
          *  die Datei in ende() mit ACTION_VIEW. */
         @JavascriptInterface
-        public synchronized int beginnArt(String name, String mime, String art) {
+        public synchronized int beginnArt(String wort, String name, String mime, String art) {
+            if (fremd(wort)) return -1;
             int id = beginn(name, mime, !"download".equals(art));
             Ausgabe a = offen.get(id);
             if (a != null) a.ansehen = "ansehen".equals(art);
             return id;
         }
 
-        @JavascriptInterface
-        public synchronized int beginn(String name, String mime, boolean teilen) {
+        /** Bis 1.8 selbst Teil der Brücke, seit 1.9 nur noch über beginnArt */
+        synchronized int beginn(String name, String mime, boolean teilen) {
             try {
                 Ausgabe a = new Ausgabe();
                 a.name = Teilen.sauber(name);
@@ -465,7 +482,8 @@ public class Haupt extends Activity {
                     if (a.download == null) return -1;
                     a.aus = cr.openOutputStream(a.download);
                 }
-                int id = naechste++;
+                int id;
+                do { id = 1 + zufall.nextInt(Integer.MAX_VALUE - 1); } while (offen.containsKey(id));
                 offen.put(id, a);
                 return id;
             } catch (Exception e) {
@@ -523,7 +541,8 @@ public class Haupt extends Activity {
         }
 
         @JavascriptInterface
-        public void teilenText(String titel, String text) {
+        public void teilenText(String wort, String titel, String text) {
+            if (fremd(wort)) return;
             Intent i = new Intent(Intent.ACTION_SEND).setType("text/plain")
                     .putExtra(Intent.EXTRA_SUBJECT, titel).putExtra(Intent.EXTRA_TEXT, text);
             runOnUiThread(() -> startActivity(Intent.createChooser(i, titel)));

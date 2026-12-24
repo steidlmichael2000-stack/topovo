@@ -48,6 +48,8 @@ final class Nativ {
     /** So viel dürfen die Kopien zusammen belegen; die am längsten nicht gebrauchten gehen zuerst. */
     static final long VORRAT_MAX = 2_000_000_000L;
     static final Pattern KACHEL = Pattern.compile("^/laser/(\\d{3}_\\d{4})\\.laz$");
+    /** Nur der eigene Vermittler (HOEHEN.proxy): Was von dort kommt, wird als echte Kachel aufgehoben */
+    static final String PROXY = "trackpilot-hoehen.steidl-michael2000.workers.dev";
     static final Pattern NAME = Pattern.compile("^\\d{3}_\\d{4}$");
 
     static File ordner(Context c) {
@@ -62,7 +64,7 @@ final class Nativ {
         String pfad = u.getPath();
         if (pfad == null) return null;
         if (pfad.endsWith("/_nativ/schneiden")) return schneidenAntwort(c, u);
-        if (!"1".equals(u.getQueryParameter("nativ")) || u.getHost() == null || !u.getHost().endsWith(".workers.dev")) return null;
+        if (!"1".equals(u.getQueryParameter("nativ")) || !PROXY.equals(u.getHost())) return null;
         Matcher m = KACHEL.matcher(pfad);
         return m.matches() ? kachelAbgreifen(c, u, m.group(1)) : null;
     }

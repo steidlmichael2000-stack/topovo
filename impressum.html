@@ -74,8 +74,8 @@
   nicht an mich übermittelt.</p>
 
   <h3>Speicher auf deinem Gerät</h3>
-  <p>Topovo legt im Browser ab: Einstellungen, zuletzt gesuchte Strecken und den zuletzt gezeigten
-  Kartenausschnitt (localStorage), importierte Dateien (KML, KMZ, GPX, DXF, DWG, CSV) und geladene
+  <p>Topovo legt im Browser ab: Einstellungen, zuletzt gesuchte Strecken, Orte und Adressen und den
+  zuletzt gezeigten Kartenausschnitt (localStorage), importierte Dateien (KML, KMZ, GPX, DXF, DWG, CSV) und geladene
   Geländekacheln (IndexedDB), Laserkacheln, die du selbst „offline speicherst“ (Dateisystem des
   Browsers), sowie die App-Dateien und Kartenkacheln für den Offline-Betrieb (Service Worker). Die
   Android-App behält zusätzlich Kopien geladener Laserkacheln in ihrem Cache-Ordner (höchstens 2 GB,
@@ -88,8 +88,10 @@
   Standort in der 3D-Ansicht), und erst nach deiner Erlaubnis im Browser bzw. in Android. Die Position
   wird auf dem Gerät verarbeitet und nicht an mich übermittelt. Für Anzeigen rund um den Standort lädt
   die App Karten und Daten der Umgebung — die Dienste unten erfahren dabei den Kartenausschnitt bzw.
-  die Kachel, nicht die Position selbst. Die genaue Position geht nur hinaus, wenn du eine Route ab
-  „Mein Standort“ rechnen lässt (an Valhalla, siehe unten).</p>
+  die Kachel, nicht die Position selbst. Die genaue Position geht nur in zwei Fällen
+  hinaus: wenn du eine Route ab „Mein Standort“ rechnen lässt (an Valhalla, siehe unten) und wenn du am
+  eigenen Standort den Kilometer bestimmen lässt, wo das mitgelieferte Gleisnetz nicht reicht (an die
+  Overpass-API). Für das Wetter wird sie auf drei Nachkommastellen gerundet, das sind rund 100 m.</p>
 
   <h3>Hosting</h3>
   <p>Die App liegt auf <strong>GitHub Pages</strong> (GitHub, Inc., USA). Beim Abruf verarbeitet
@@ -119,9 +121,10 @@
     <li><strong>Suche:</strong> Nominatim (OpenStreetMap Foundation), Photon (komoot GmbH),
     Overpass-API (FOSSGIS e.V. sowie die Ausweichserver overpass.kumi.systems und
     overpass.private.coffee), OpenRailwayMap-API.</li>
-    <li><strong>Route mit dem Auto:</strong> Valhalla beim FOSSGIS e.V., mit Start und Ziel der
+    <li><strong>Route mit dem Auto:</strong> Valhalla beim FOSSGIS e.V., mit Start, Stopps und Ziel der
     Route — nur wenn du eine Route anforderst.</li>
-    <li><strong>Wetter:</strong> Open-Meteo, mit der Koordinate des Punkts.</li>
+    <li><strong>Wetter:</strong> Open-Meteo, mit dem eigenen Standort, wenn er läuft, sonst der
+    Kartenmitte, auf rund 100 m gerundet; die Höhe dazu kommt vom Geländemodell des Landes.</li>
     <li><strong>Webcams:</strong> Windy.com (Windyty, SE, Tschechien) über den genannten Cloudflare
     Worker, mit der Koordinate auf rund 1 km gerundet; die Vorschaubilder lädt dein Browser danach
     direkt von Windy, den Zeitraffer-Player bettet die App von webcams.windy.com ein — nur wenn du

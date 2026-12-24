@@ -1216,9 +1216,6 @@ input[type="range"] { min-width: 0; }
 /* Große Zahl beim Messen; im Live sagt der Zusatz, wohin gemessen wird */
 .mess-zahl small { font-size: .74rem; font-weight: 500; color: var(--muted); }
 
-/* Die laufende Zahl zum Standort steht schwächer als die festen Abschnitte */
-.mess-lbl.mess-live { opacity: .85; font-weight: 500; }
-
 /* A und B im freien Profil: 26 px Griff zum Ziehen, sichtbar nur der Punkt wie
    sonst beim Messen; das Schild steht wie dort 7 px rechts oberhalb */
 .prof-griff { cursor: grab; }
@@ -1967,16 +1964,7 @@ input[type="range"] { min-width: 0; }
   pointer-events: none;
 }
 
-/* Auflage DB-Netz. Streckennummer als kleines Schild mit harter Kante, dunkel
-   auf hell wie die Linie; Kilometer etwas kleiner als die der gesuchten Strecke. */
-.ifg-nr {
-  display: block; transform: translate(-50%, -50%);
-  padding: 1px 4px; border: 1px solid #1d2733; border-radius: 2px;
-  background: #ffffff; color: #1d2733;
-  font-size: .66rem; font-weight: 600; line-height: 1.25;
-  font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none;
-}
-.ifg-km { font-size: .62rem; font-weight: 500; }
+/* Auflage DB-Netz */
 /* Betriebsstelle: 12 px Quadrat, die Schrift rechts daneben mittig auf seiner Höhe */
 .ifg-bs {
   display: block; width: 12px; height: 12px;
@@ -2327,19 +2315,6 @@ input[type="range"] { min-width: 0; }
    Fehler und kein Detail. */
 body { font-variant-numeric: tabular-nums; }
 
-/* Das Strichmaß — große Teilung 48px, kleine 8px. Bei dieser App ist es
-   kein Zierrat, sondern die Kilometrierung selbst. */
-.rule {
-  height: 14px;
-  border-top: 1px solid var(--line);
-  background-image:
-    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px 48px),
-    repeating-linear-gradient(90deg, rgba(255,255,255,0.09) 0 1px, transparent 1px 8px);
-  background-size: 100% 13px, 100% 6px;
-  background-position: 0 0, 0 0;
-  background-repeat: no-repeat, no-repeat;
-}
-
 /* Start der Route als Adresse: Feld wie die Suchzeile, Treffer klappen darunter auf */
 #routeStartFeld, .route-stopp-feld {
   width: 100%; box-sizing: border-box;
@@ -2668,7 +2643,6 @@ body { font-variant-numeric: tabular-nums; }
 .lz-tafel .sheet-sec { padding: 10px 0; }
 .lz-tafel .sheet-sec:first-of-type { border-top: 1px solid var(--line); }
 .lz-tafel .sheet-sec > summary + .slider-row { margin-top: 0; }
-.lz-effekte { margin-top: 10px; }
 /* Export (nur in der Leiste am Desktop) */
 .lz-ex-umfang { margin: 12px 0 0; }
 .lz-ex-lauf { margin-top: 10px; }

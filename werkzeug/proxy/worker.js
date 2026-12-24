@@ -148,9 +148,13 @@ async function dopSt(url, cors) {
     return new Response('BBOX, WIDTH, HEIGHT oder FORMAT ungültig', { status: 400, headers: cors });
   }
   const ziel = `${DOP_ST}&BBOX=${bbox.join(',')}&WIDTH=${w}&HEIGHT=${h}&FORMAT=${format}`;
-  const quelle = await fetch(ziel, { cf: { cacheTtl: 86400, cacheEverything: true } });
+  /* Das Portal antwortet bei derselben Kachel mal mit dem Bild, mal mit Status 200 und einer XML-Fehlermeldung.
+   * Bis v196 legte Cloudflare auch die für einen Tag ab, und die Wiederholungen der App (dopBild) bekamen sie immer
+   * wieder. Deshalb ohne Zwischenspeicher am Rand, und nur ein Bild darf der Browser behalten. */
+  const quelle = await fetch(ziel);
+  const typ = quelle.headers.get('Content-Type') || '', bild = quelle.ok && /^image\//i.test(typ);
   return new Response(quelle.body, { status: quelle.status, headers: {
-    ...cors, 'Content-Type': quelle.headers.get('Content-Type') || format, 'Cache-Control': 'public, max-age=86400' } });
+    ...cors, 'Content-Type': typ || 'application/octet-stream', 'Cache-Control': bild ? 'public, max-age=86400' : 'no-store' } });
 }
 
 const LOKAL = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/;

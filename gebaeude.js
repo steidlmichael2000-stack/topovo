@@ -198,7 +198,7 @@ function gebKachelnFuer(punkte) {
   const utm = punkte.map(p => utm32Hin(p[0], p[1]));
   for (let i = 1; i < utm.length; i++) {
     const [a, b] = [utm[i - 1], utm[i]];
-    const schritte = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 200));
+    const schritte = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / 10));     // alle 200 m rutschte eine knapp geschnittene Kachelecke durch
     for (let j = 0; j <= schritte; j++) {
       const e = a[0] + (b[0] - a[0]) * j / schritte, n = a[1] + (b[1] - a[1]) * j / schritte;
       const [lat, lon] = utm32Zurueck(e, n);

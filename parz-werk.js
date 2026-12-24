@@ -12,6 +12,7 @@
  * färbt es und schickt ein ImageBitmap; die Seite zeichnet es nur noch hin.
  *
  * Nachricht hin:  { id, url | quelle (ImageBitmap), farbe: [r,g,b], punkte, fuellungWeg }
+ *                 { ab: id } bricht den Abruf dazu ab (Kachel beim Zoomen überholt)
  * Nachricht her:  { id, bild (ImageBitmap), quelle (ImageBitmap) } oder { id, fehler } */
 
 /* Punktraster der Nutzung: in jeder Zoomstufe 2 × 2 Pixel samt Kantenglättung
@@ -71,12 +72,16 @@ function parzFaerbenDaten(d, w, h, farbe, punkte, fuellungWeg) {
 
 if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScope) {
   let flaeche = null, g = null;
+  const laufend = new Map();
   self.onmessage = async e => {
     const m = e.data;
+    if (m.ab) { const ab = laufend.get(m.ab); if (ab) ab.abort(); return; }
     try {
       let quelle = m.quelle;
       if (!quelle) {
-        const r = await fetch(m.url, { mode: 'cors', credentials: 'omit' });
+        const ab = new AbortController();
+        laufend.set(m.id, ab);
+        const r = await fetch(m.url, { mode: 'cors', credentials: 'omit', signal: ab.signal });
         if (!r.ok) throw new Error('HTTP ' + r.status);
         quelle = await createImageBitmap(await r.blob());
       }
@@ -94,6 +99,8 @@ if (typeof WorkerGlobalScope !== 'undefined' && self instanceof WorkerGlobalScop
       self.postMessage({ id: m.id, bild: fertig, quelle }, [fertig, quelle]);
     } catch (err) {
       self.postMessage({ id: m.id, fehler: String(err && err.message || err) });
+    } finally {
+      laufend.delete(m.id);
     }
   };
 }

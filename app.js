@@ -35,9 +35,13 @@ if (window.TopovoAndroid) {
    * Datei in Stücken als Base64 hinüber (3 MB, durch 3 teilbar, also ohne Füllzeichen mittendrin),
    * gespeichert unter Downloads oder an das Teilen-Menü von Android gegeben. */
   // art: false = Downloads, true = Teilen, 'ansehen' = im PDF-Betrachter öffnen (ab APK 1.7, sonst Teilen)
+  /* Ab APK 1.9 verlangt die App ein Zufallswort: Die Brücke steht auch in fremden Rahmen (Windy), das Wort
+   * bekommt nur diese Seite (Haupt.java, geheimSenden). Ältere Fassungen kennen es nicht — dann ohne. */
+  const wort = () => window.androidGeheim ? [window.androidGeheim] : [];
   const androidDatei = async (blob, name, art) => {
-    const id = art === 'ansehen' && A.beginnArt ? A.beginnArt(String(name || 'Topovo'), blob.type || '', 'ansehen')
-      : A.beginn(String(name || 'Topovo'), blob.type || '', !!art);
+    const wie = [...wort(), String(name || 'Topovo'), blob.type || ''];
+    const id = window.androidGeheim ? A.beginnArt(...wie, art === 'ansehen' ? 'ansehen' : art ? 'teilen' : 'download')
+      : art === 'ansehen' && A.beginnArt ? A.beginnArt(...wie, 'ansehen') : A.beginn(...wie, !!art);
     if (id < 0) throw new Error('Android: Datei nicht angelegt');
     const STUECK = 3 * 1024 * 1024;
     try {
@@ -73,20 +77,20 @@ if (window.TopovoAndroid) {
    * steht. Abgeholt in 3-MB-Stücken (Base64), dann wie gewählte Dateien durch kmlOeffnen. */
   window.androidEingang = async () => {
     let liste;
-    try { liste = JSON.parse(A.eingang()); } catch { return; }
+    try { liste = JSON.parse(A.eingang(...wort())); } catch { return; }
     if (!liste.length) return;
     const dateien = [];
     for (let k = 0; k < liste.length; k++) {
       const teile = [];
       for (let von = 0; von < liste[k].groesse; von += 3 * 1024 * 1024) {
-        const t = atob(A.eingangTeil(k, von, 3 * 1024 * 1024));
+        const t = atob(A.eingangTeil(...wort(), k, von, 3 * 1024 * 1024));
         const b = new Uint8Array(t.length);
         for (let j = 0; j < t.length; j++) b[j] = t.charCodeAt(j);
         teile.push(b);
       }
       dateien.push(new File(teile, liste[k].name));
     }
-    A.eingangFertig(liste.length);
+    A.eingangFertig(...wort(), liste.length);
     kmlOeffnen(dateien);
   };
   window.androidAnsehen = (blob, name) => androidDatei(blob, name, 'ansehen');
@@ -94,7 +98,7 @@ if (window.TopovoAndroid) {
   navigator.share = async d => {
     if (d && d.files && d.files.length) return androidDatei(d.files[0], d.files[0].name, true);
     const text = [d && d.text !== d.title ? d.text : '', d && d.url].filter(Boolean).join('\n');
-    A.teilenText(String((d && d.title) || ''), text || String((d && d.title) || ''));
+    A.teilenText(...wort(), String((d && d.title) || ''), text || String((d && d.title) || ''));
   };
 }
 
@@ -252,15 +256,18 @@ const mapsKnopf = (lat, lon, text = 'In Google Maps öffnen') =>
   `<a class="kml-km" data-ik="pin" href="${gmapsUrl(lat, lon)}"${svAttr(lat, lon)} target="_blank" rel="noopener">` +
   `${text}</a>`;
 
-/** "12+250" → 12.25, "12,5" → 12.5 */
+/** "12+250" → 12.25, "12,5" → 12.5, "12,3+45" (km, Hektometer + Meter) → 12.345.
+ *  Alles andere NaN: parseFloat nähme sonst still den Anfang — „12,3+45“ lag bis v196
+ *  ohne Meldung 45 m daneben, „12,4-13,5“ wurde zu 12,4. */
 function toKm(token) {
-  const t = String(token).trim();
-  const hm = /^(-?)(\d+)\+(\d{1,3})$/.exec(t);
+  const t = String(token).trim().replace(/[.,]$/, '');        // „12,4, 13,5“
+  const hm = /^(-?)(\d+)(?:\+(\d{1,3})|\+(\d{3})[.,](\d+)|[.,](\d)\+(\d{1,2})(?:[.,](\d+))?)$/.exec(t);
   if (hm) {
-    const frac = parseInt(hm[3].padEnd(3, '0'), 10) / 1000;
-    return (hm[1] === '-' ? -1 : 1) * (parseInt(hm[2], 10) + frac);
+    const [, minus, km, kurz, drei, dreiRest = '', hekto, meter, rest = ''] = hm;
+    const m = kurz ? kurz.padEnd(3, '0') : drei ? `${drei}.${dreiRest}` : `${hekto}${meter.padStart(2, '0')}.${rest}`;
+    return (minus ? -1 : 1) * (parseInt(km, 10) + parseFloat(m) / 1000);
   }
-  return parseFloat(t.replace(',', '.'));
+  return /^-?\d+([.,]\d+)?$/.test(t) ? parseFloat(t.replace(',', '.')) : NaN;
 }
 
 let toastTimer = null;
@@ -715,7 +722,7 @@ async function searchOrt(text, signal) {
     const [j, g] = await Promise.all([
       holJson(`${PHOTON}?q=${encodeURIComponent(text)}&lang=de&limit=10${nah}`, signal),
       holJson(`${PHOTON}?q=${encodeURIComponent(text)}&lang=de&limit=3&osm_tag=natural:peak${nah}`, signal)
-        .catch(err => { if (err.name === 'AbortError') throw err; return { features: [] }; })
+        .catch(err => { if (signal && signal.aborted) throw err; return { features: [] }; })
     ]);
     /* Bahnobjekte fliegen raus: Nach „Bamberg“ kamen von dort drei weitere
      * Zeilen namens Bamberg zurück — Bahnhof, zwei Haltestellen —, die alle
@@ -732,7 +739,8 @@ async function searchOrt(text, signal) {
     // Fünf Zeilen zeigt die Liste: die passenden Gipfel vorn, andere Gipfel bekommen den letzten Platz
     return entdoppeln([...vorn, ...alle.slice(0, Math.max(0, 5 - vorn.length - (hinten.length ? 1 : 0))), ...hinten, ...alle]);
   } catch (err) {
-    if (err.name === 'AbortError') throw err;
+    // Nur wenn wirklich abgebrochen wurde: Auch die Zeitgrenze in holJson meldet AbortError, da ist Nominatim dran
+    if (signal && signal.aborted) throw err;
     const j = await holJson(
       `${NOMINATIM}?format=jsonv2&limit=8&accept-language=de&q=${encodeURIComponent(text)}`, signal);
     return entdoppeln((Array.isArray(j) ? j : []).map(nominatimZeile).filter(Boolean));
@@ -1058,6 +1066,8 @@ function netzBereit() {
           da: new Set([...kacheln, ...(d.leer || [])])
         };
       } catch {
+        // Ein Funkloch beim Start galt bis v196 für die ganze Sitzung — nach einer Pause wieder versuchen
+        setTimeout(() => { netzIndexHolen = null; }, IFG_PAUSE_MS);
         return false;      // App läuft dann wie zuvor über Overpass
       }
     })();
@@ -1083,7 +1093,7 @@ function netzKachel(name) {
     netzKacheln.set(name, (async () => {
       try {
         const r = await fetch(`${NETZ_PFAD}t_${name}.json`);
-        if (!r.ok) return null;
+        if (!r.ok) throw new Error('HTTP ' + r.status);
         const d = await r.json();
         const wege = (d.w || []).map(w => {
           const geometry = polylineDekodieren(w.p);
@@ -1100,6 +1110,7 @@ function netzKachel(name) {
         const punkte = koord.map((k, i) => ({ lat: k.lat, lon: k.lon, km: d.km[i] }));
         return { wege, punkte };
       } catch {
+        setTimeout(() => netzKacheln.delete(name), IFG_PAUSE_MS);      // wie beim Index: nicht für die ganze Sitzung
         return null;
       }
     })());
@@ -1573,21 +1584,6 @@ function projectOnPath(path, lat, lon) {
   return best;
 }
 
-/** Der gefundene Verlauf wird gemerkt, aber nicht mehr gezeichnet: Die grüne
- *  Linie (und die blaue durch die Steine) brachten dem Nutzer nichts und waren
- *  bis November 2026 unter „Rechenhilfen" abschaltbar — jetzt immer aus. */
-let gleiswegZuletzt = null;
-
-function zeichneGleisweg(path) {
-  gleiswegZuletzt = path && path.length ? path : null;
-  zeichneGleiswegNeu();
-}
-
-function zeichneGleiswegNeu() {
-  if (!trackLayer) return;
-  trackLayer.clearLayers();
-}
-
 /* Der Gleisweg zwischen zwei Steinen — beide Richtungen brauchen genau das:
  * km → Position folgt ihm vorwärts, Position → km misst daran entlang.
  *
@@ -1623,7 +1619,8 @@ async function netzHatVerlauf(A, B) {
  * Gescheiterte Versuche werden nicht gemerkt: Das ist meist der überlastete
  * Fremddienst und nicht die Geometrie, und der darf beim nächsten Mal wieder
  * gefragt werden. Der Rückfall auf „nichts gefunden" ohne Netz (nurLokal)
- * scheitert nicht, sondern liefert null — das bleibt gepuffert. */
+ * scheitert nicht, sondern liefert null — das bleibt gepuffert. Fehlt dagegen die
+ * Kachel selbst, kommt undefined, und das wird nicht gemerkt. */
 const WEG_PUFFER_MAX = 24;
 const wegPuffer = new Map();      // Schlüssel → Versprechen auf den Weg
 
@@ -1641,9 +1638,8 @@ async function gleisWegZwischen(A, B, nurLokal = false) {
 
   versprechen = wegSuchen(A, B, nurLokal);
   wegPuffer.set(schluessel, versprechen);
-  versprechen.catch(() => {
-    if (wegPuffer.get(schluessel) === versprechen) wegPuffer.delete(schluessel);
-  });
+  const vergessen = () => { if (wegPuffer.get(schluessel) === versprechen) wegPuffer.delete(schluessel); };
+  versprechen.then(weg => { if (weg === undefined) vergessen(); }, vergessen);
   while (wegPuffer.size > WEG_PUFFER_MAX) wegPuffer.delete(wegPuffer.keys().next().value);
   return versprechen;
 }
@@ -1669,7 +1665,7 @@ async function wegSuchen(A, B, nurLokal) {
     try { return wegAusWegen(lokal.wege, A, B); } catch { /* dann eben über Overpass */ }
   }
   // nurLokal: für Rechnungen, die sich nur lohnen, solange sie nichts kosten
-  if (nurLokal) return null;
+  if (nurLokal) return lokal ? null : undefined;
 
   const ways = await railGeometry(A, B, pad);
   if (!ways.length) throw new Error('keine Gleisgeometrie im Ausschnitt');
@@ -1973,7 +1969,7 @@ async function gleisGenau(ref, km, res) {
 }
 
 async function refineOnTrack() {
-  const p = view.point;
+  const p = view.point, km = view.km;
   if (!p || p.quality !== 'interpoliert' || view.busy) return;
 
   const store = lineCache.get(view.ref);
@@ -1987,12 +1983,12 @@ async function refineOnTrack() {
 
   try {
     const weg = await gleisWegZwischen(A, B);
+    if (view.point !== p) return;      // inzwischen ein anderer Punkt — der darf nicht verschoben werden
 
-    const t = (view.km - A.km) / (B.km - A.km);
+    const t = (km - A.km) / (B.km - A.km);
     const pos = pointAlong(weg.path, t * weg.length);
     const korrektur = haversine(p.lat, p.lon, pos.lat, pos.lon);
 
-    zeichneGleisweg(weg.path);
 
     view.point = {
       ...p, lat: pos.lat, lon: pos.lon, quality: 'gleis',
@@ -2003,6 +1999,7 @@ async function refineOnTrack() {
     sichtSetzen([pos.lat, pos.lon], Math.max(map.getZoom(), 16));
     toast(`Auf das Gleis gerechnet — ${nfM.format(korrektur)} m verschoben`);
   } catch (err) {
+    if (view.point !== p) return;
     $('#bottom').innerHTML = zuvor;
     bindBottom();
     updateBH();
@@ -2013,6 +2010,8 @@ async function refineOnTrack() {
 }
 
 /* ============================ Zustand ============================ */
+
+let streckeLauf = 0;   // zählt bei jeder neuen Suche und jedem neuen Punkt hoch: Was bis dahin noch lädt, ist überholt
 
 const view = {
   ref: '',        // aktuell geladene Strecke
@@ -2065,18 +2064,17 @@ let reiheAktiv = 0;
 let reiheFehler = [];    // Kilometer der Reihe, die nicht zu bestimmen waren
 const REIHE_MAX = 20;    // ein verrutschtes Einfügen soll nicht 500 Abfragen auslösen
 
-/** Kilometer aus einem Feldinhalt herauslösen — & oder Leerzeichen trennen. */
-const kmTokens = s => String(s).split(/[&;\s]+/).filter(Boolean);
+/** Kilometer aus einem Feldinhalt herauslösen — & oder Leerzeichen trennen, um ein + herum nicht („12,3 + 45“). */
+const kmTokens = s => String(s).replace(/(\d)\s*\+\s*(?=\d)/g, '$1+').split(/[&;\s]+/).filter(Boolean);
 
 /* ============================ Karte ============================ */
 
 let map, baseOsm, baseDop, baseRelief, ormLayer, parzLayer, glGrund;
-let msLayer, trackLayer, pointLayer, meLayer, merkLayer, liveLayer;
+let msLayer, pointLayer, meLayer, merkLayer, liveLayer;
 /* Hintergründe schließen sich aus, Auflagen nicht — als Verzeichnis gehalten,
  * damit ein weiterer Dienst nur ein Eintrag und ein Knopf ist. */
 let baseLayers = {};
 let overlayLayers = {};
-let pointMarker = null;
 
 /* Zwei Finger drehen die Karte erst, wenn sie sich um DREH_SCHWELLE Grad
  * gegeneinander verdreht haben — wie bei Google Maps. Vorher bleibt die Karte
@@ -3012,7 +3010,6 @@ function initMap() {
   });
 
   msLayer = L.layerGroup().addTo(map);
-  trackLayer = L.layerGroup().addTo(map);
   pointLayer = L.layerGroup().addTo(map);
   liveLayer = L.layerGroup().addTo(map);      // Lot vom Standort auf die Trasse
   meLayer = L.layerGroup().addTo(map);
@@ -3120,6 +3117,13 @@ function vektorenNachziehen() {
   }
 }
 
+/* Gedreht und zwischen den Stufen liegt die Marke auf Bruchteilen von Pixeln, und einen krummen z-index verwirft der
+ * Browser: Dann entschied die Reihenfolge im Dokument, und Kilometer lagen über dem Pin. */
+L.Marker.include({
+  _updateZIndex(offset) { if (this._icon) this._icon.style.zIndex = Math.round(this._zIndex + offset); }
+});
+
+let gesteRuhe = 0;
 function gesteBild() {
   if (!gesteLaeuft) {
     gesteLaeuft = true;
@@ -3127,9 +3131,15 @@ function gesteBild() {
     if (gesteModus === 'ausblenden') map.getPane('overlayPane').style.opacity = '0';
   }
   if (gesteModus === 'nachziehen') vektorenNachziehen();
+  /* leaflet-rotate meldet kein Ende einer Drehung: Nach einem Tipp auf den Nordknopf blieben große Dateien sonst
+   * ausgeblendet, bis man schob oder zoomte. Deshalb zusätzlich, wenn eine Weile nichts mehr kam. */
+  clearTimeout(gesteRuhe);
+  const ruhe = () => { if (fingerDreht()) gesteRuhe = setTimeout(ruhe, 150); else gesteEnde(); };
+  gesteRuhe = setTimeout(ruhe, 150);
 }
 
 function gesteEnde() {
+  clearTimeout(gesteRuhe);
   if (!gesteLaeuft) return;
   gesteLaeuft = false;
   map.getPane('overlayPane').style.opacity = '';
@@ -3853,15 +3863,35 @@ const DopWms = L.GridLayer.extend({
     const tile = document.createElement('canvas');
     tile.width = tile.height = 256;
     tile.complete = false;
-    dopKachel(this.options.art, coords.z, coords.x, coords.y)
+    const signal = (tile._ab = new AbortController()).signal;
+    dopKachel(this.options.art, coords.z, coords.x, coords.y, signal)
       .then(blob => createImageBitmap(blob))
       .then(bild => {
         tile.getContext('2d').drawImage(bild, 0, 0, 256, 256);
         bild.close();
         tile.complete = true;
         done(null, tile);
-      }, err => done(err, tile));
+      }, err => { if (!signal.aborted) done(err, tile); });      // abgebrochen heißt: die Kachel ist schon weg
     return tile;
+  },
+
+  /* Was beim Zoomen überholt ist, nicht zu Ende laden (L.TileLayer tut das von sich aus): Von Stufe 12 auf 17
+   * liefen sonst 75 Abrufe für 15 Kacheln, und schlug einer davon fehl, lud die ganze Ebene neu. */
+  _abortLoading() {
+    for (const k in this._tiles) {
+      const t = this._tiles[k];
+      if (t.coords.z === this._tileZoom || t.el.complete) continue;
+      t.el._ab.abort();
+      L.DomUtil.remove(t.el);
+      delete this._tiles[k];
+      this.fire('tileabort', { tile: t.el, coords: t.coords });
+    }
+  },
+
+  _removeTile(key) {
+    const t = this._tiles[key];
+    if (t && t.el._ab) t.el._ab.abort();
+    L.GridLayer.prototype._removeTile.call(this, key);
   }
 });
 
@@ -3883,7 +3913,7 @@ let parzWerke = null, parzWerkAus = !(window.OffscreenCanvas && window.createIma
 let parzAuftrag = 0, parzReihum = 0;
 const parzWartet = new Map();
 
-function parzWerkSchicken(nachricht, transfer = []) {
+function parzWerkSchicken(nachricht, transfer = [], signal = null) {
   if (!parzWerke) {
     parzWerke = [];
     for (let i = 0; i < PARZ_WERKE; i++) {
@@ -3906,7 +3936,13 @@ function parzWerkSchicken(nachricht, transfer = []) {
   return new Promise((ja, nein) => {
     const id = ++parzAuftrag;
     parzWartet.set(id, { ja, nein });
-    parzWerke[parzReihum++ % PARZ_WERKE].postMessage({ id, ...nachricht }, transfer);
+    const w = parzWerke[parzReihum++ % PARZ_WERKE];
+    w.postMessage({ id, ...nachricht }, transfer);
+    if (signal) signal.addEventListener('abort', () => {
+      if (!parzWartet.delete(id)) return;      // war schon fertig
+      w.postMessage({ ab: id });
+      nein(new Error('abgebrochen'));
+    }, { once: true });
   });
 }
 
@@ -3917,13 +3953,15 @@ const ParzWms = L.TileLayer.WMS.extend({
   createTile(coords, done) {
     const tile = document.createElement('canvas');
     tile.complete = false;
-    const url = this.getTileUrl(coords);
+    const url = this.getTileUrl(coords), wahl = this._wahl();
+    const signal = (tile._ab = new AbortController()).signal;
     if (parzWerkAus) { this._perBild(tile, url, done); return tile; }
-    parzWerkSchicken({ url, ...this._wahl() }).then(m => {
-      this._hinzeichnen(tile, m);
+    parzWerkSchicken({ url, ...wahl }, [], signal).then(m => {
+      this._hinzeichnen(tile, m, wahl);
       tile.complete = true;
       done(null, tile);
     }, err => {
+      if (signal.aborted) return;
       // OffscreenCanvas fehlt im Worker (ältere Browser) → ab jetzt wie früher; ein Netzfehler versucht es einmal so
       if (/OffscreenCanvas|not defined|Worker/.test(err.message)) parzWerkAus = true;
       this._perBild(tile, url, done);
@@ -3935,7 +3973,21 @@ const ParzWms = L.TileLayer.WMS.extend({
     return { farbe: this.options.farbe, punkte: this.options.punkte, fuellungWeg: this.options.fuellungWeg };
   },
 
-  _hinzeichnen(tile, m) {
+  _abortLoading() {
+    for (const k in this._tiles) {
+      const t = this._tiles[k];
+      if (t.coords.z !== this._tileZoom && !t.el.complete && t.el._ab) t.el._ab.abort();
+    }
+    L.TileLayer.prototype._abortLoading.call(this);
+  },
+
+  _removeTile(key) {
+    const t = this._tiles[key];
+    if (t && t.el._ab) t.el._ab.abort();
+    return L.TileLayer.prototype._removeTile.call(this, key);
+  },
+
+  _hinzeichnen(tile, m, wahl) {
     if (tile._quelle && tile._quelle !== m.quelle && tile._quelle.close) tile._quelle.close();
     tile._quelle = m.quelle;
     if (tile.width !== m.bild.width) tile.width = m.bild.width;
@@ -3944,6 +3996,8 @@ const ParzWms = L.TileLayer.WMS.extend({
     g.clearRect(0, 0, tile.width, tile.height);
     g.drawImage(m.bild, 0, 0);
     m.bild.close();
+    // Inzwischen umgestellt, solange die Kachel unterwegs war: noch einmal, sonst blieb sie in der alten Farbe
+    if (JSON.stringify(wahl) !== JSON.stringify(this._wahl())) this._umfaerben(tile);
   },
 
   /* Der alte Weg: Bild laden, auf einer Hilfsfläche färben, dann auf die Kachel — die Kachel selbst bleibt
@@ -3951,7 +4005,11 @@ const ParzWms = L.TileLayer.WMS.extend({
   _perBild(tile, url, done) {
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    const signal = tile._ab.signal;
+    if (signal.aborted) return;
+    signal.addEventListener('abort', () => { if (!tile.complete) img.src = ''; }, { once: true });
     img.onload = () => {
+      if (signal.aborted) return;
       tile.width = img.naturalWidth;
       tile.height = img.naturalHeight;
       tile._quelle = img;
@@ -3959,7 +4017,7 @@ const ParzWms = L.TileLayer.WMS.extend({
       tile.complete = true;
       done(null, tile);
     };
-    img.onerror = err => done(err, tile);
+    img.onerror = err => { if (!signal.aborted) done(err, tile); };
     img.src = url;
   },
 
@@ -3991,18 +4049,20 @@ const ParzWms = L.TileLayer.WMS.extend({
   },
 
   _neuFaerben() {
-    for (const k in this._tiles) {
-      const tile = this._tiles[k].el, q = tile._quelle;
-      if (!q) continue;
-      if (!(q instanceof ImageBitmap) || parzWerkAus) {
-        if (q instanceof HTMLImageElement) this._faerbenHier(tile);
-        continue;
-      }
-      // Die Quelle wandert zum Worker und kommt mit dem neuen Bild zurück
-      tile._quelle = null;
-      parzWerkSchicken({ quelle: q, ...this._wahl() }, [q])
-        .then(m => this._hinzeichnen(tile, m), err => console.warn('Parzellen, Umfärben:', err));
+    for (const k in this._tiles) this._umfaerben(this._tiles[k].el);
+  },
+
+  _umfaerben(tile) {
+    const q = tile._quelle, wahl = this._wahl();
+    if (!q) return;
+    if (!(q instanceof ImageBitmap) || parzWerkAus) {
+      if (q instanceof HTMLImageElement) this._faerbenHier(tile);
+      return;
     }
+    // Die Quelle wandert zum Worker und kommt mit dem neuen Bild zurück
+    tile._quelle = null;
+    parzWerkSchicken({ quelle: q, ...wahl }, [q])
+      .then(m => this._hinzeichnen(tile, m, wahl), err => console.warn('Parzellen, Umfärben:', err));
   }
 });
 
@@ -4178,8 +4238,9 @@ function setBase(which, still = false) {
       && !inAtRahmen(c.lat, c.lng)) {
     toast('Das Relief gibt es für Bayern, Baden-Württemberg, Tschechien und Österreich — hier bleibt der Grund weiß.');
   }
-  if (!still && which === 'dop' && !(c.lat >= DEUTSCHLAND.s && c.lat <= DEUTSCHLAND.n && c.lng >= DEUTSCHLAND.w && c.lng <= DEUTSCHLAND.o) && !inCzRahmen(c.lat, c.lng)) {
-    toast('Das Luftbild kommt von den Vermessungsämtern der Länder und gibt es für Deutschland und Tschechien.');
+  if (!still && which === 'dop' && !(c.lat >= DEUTSCHLAND.s && c.lat <= DEUTSCHLAND.n && c.lng >= DEUTSCHLAND.w && c.lng <= DEUTSCHLAND.o) && !inCzRahmen(c.lat, c.lng)
+      && !inAtRahmen(c.lat, c.lng)) {
+    toast('Das Luftbild kommt von den Vermessungsämtern der Länder und gibt es für Deutschland, Tschechien und Österreich.');
   }
 
   parzFarbeAnpassen();
@@ -4380,8 +4441,10 @@ function glHoehenEbenen() {
  *  den alten Bereich. */
 function hoehenEinfaerben() {
   if (map.getZoom() < DGM_ZOOM) return;
-  const b = map.getBounds();
-  hoehenBereich = { w: b.getWest(), s: b.getSouth(), o: b.getEast(), n: b.getNorth() };
+  const b = map.getBounds(), neu = { w: b.getWest(), s: b.getSouth(), o: b.getEast(), n: b.getNorth() };
+  // Derselbe Ausschnitt: MapLibre lädt dafür nichts neu, die Skala käme nie wieder
+  if (hoehenSkala && hoehenBereich && Object.keys(neu).every(k => Math.abs(neu[k] - hoehenBereich[k]) < 1e-9)) return;
+  hoehenBereich = neu;
   hoehenSkala = null;
   dgmProben.clear();
   grundAnwenden();     // braucht jetzt MapLibre; setzt den Stil samt Quelle
@@ -4610,7 +4673,7 @@ function wmsArt(url) {
 /** Die gemerkte Kachelvorlage zur jetzigen Adresse, bei XYZ die Adresse selbst; sonst null. */
 function wmsKachel() {
   const url = (prefs.wms.url || '').trim();
-  if (wmsArt(url) === 'xyz') return { vorlage: url.replace(/\{-y\}/i, '{y}'), tms: /\{-y\}/i.test(url), maxZoom: 19 };
+  if (wmsArt(url) === 'xyz') return { vorlage: kachelVorlage(url.replace(/\{-y\}/i, '{y}')) || url, tms: /\{-y\}/i.test(url), maxZoom: 19 };
   const k = prefs.wms.kachel;
   return k && k.quelle === url && (!k.layer || k.layer === (prefs.wms.layers || '').trim()) ? k : null;
 }
@@ -4681,6 +4744,11 @@ function parseWmtsCapabilities(xmlText, basis) {
       v = `${kvp}${kvp.includes('?') ? '&' : '?'}SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=${encodeURIComponent(name)}` +
         `&STYLE=${encodeURIComponent(stilId)}&FORMAT=${encodeURIComponent(format)}&TILEMATRIXSET=${encodeURIComponent(satzId)}` +
         `&TILEMATRIX={tm}&TILEROW={y}&TILECOL={x}`;
+    }
+    // Weitere Dimensionen (meist {Time}) mit dem Vorgabewert des Dienstes
+    for (const d of [...ly.children].filter(c => c.localName === 'Dimension')) {
+      const id = text(d, 'Identifier').toLowerCase(), wert = text(d, 'Default');
+      if (id && wert) v = v.replace(/\{([^{}]+)\}/g, (m, name) => name.toLowerCase() === id ? encodeURIComponent(wert) : m);
     }
     const vorlage = kachelVorlage(v);
     if (vorlage) raus.push({ name, title, vorlage, matrix, minZoom: Math.min(...zs), maxZoom: Math.max(...zs) });
@@ -4758,7 +4826,18 @@ function wmsApply(sichtbar) {
       const url = (prefs.wms.url || '').trim();
       toast(url && wmsUrlFehler(url) ? wmsUrlFehler(url) : url && wmsArt(url) !== 'wms' ? 'Bitte erst „Layer laden“.' : 'Bitte Adresse und Layer-Namen eintragen.');
     }
-    else wmsLayer.addTo(map);
+    else {
+      /* Leaflet wirft bei einem Platzhalter, den es nicht kennt ({time}, {token} …) — beim Start hätte das die ganze App angehalten */
+      try { wmsLayer.addTo(map); }
+      catch (err) {
+        console.warn(err);
+        try { map.removeLayer(wmsLayer); } catch { /* war noch nicht ganz auf der Karte */ }
+        wmsLayer = null;
+        prefs.wms.on = false;
+        const m = /variable (\{[^}]*\})/.exec(err.message || '');
+        toast(m ? `Den Platzhalter ${m[1]} in der Adresse kennt die Karte nicht.` : 'Der eigene Layer lässt sich mit dieser Adresse nicht zeigen.');
+      }
+    }
   }
   // Dieselbe Reihenfolge wie überall: WMS unten, Parzellen bis Ortsnamen darüber.
   // Vorher kam nur der Bahn-Layer nach oben, der WMS verdeckte die Parzellen.
@@ -5227,7 +5306,8 @@ function radarGlWieder() {
 function radarWunsch(sicht) {
   const g0 = radarMeter(RADAR_GEBIET[0]), g1 = radarMeter(RADAR_GEBIET[1]);
   const schnitt = { x0: Math.max(g0.x, sicht.x0), y0: Math.max(g0.y, sicht.y0), x1: Math.min(g1.x, sicht.x1), y1: Math.min(g1.y, sicht.y1) };
-  if (schnitt.x1 - schnitt.x0 < 1000 || schnitt.y1 - schnitt.y0 < 1000) return null;
+  // Nur außerhalb des Radargebiets: „unter 1000 m“ ließ das Radar bis v196 beim Heranzoomen stehen
+  if (schnitt.x1 <= schnitt.x0 || schnitt.y1 <= schnitt.y0) return null;
   const cx = (sicht.x0 + sicht.x1) / 2, cy = (sicht.y0 + sicht.y1) / 2;
   const hx = Math.max(RADAR_BEREICH_MIN, 2 * (sicht.x1 - sicht.x0)) / 2;
   const hy = Math.max(RADAR_BEREICH_MIN, 2 * (sicht.y1 - sicht.y0)) / 2;
@@ -5323,10 +5403,25 @@ function radarSatzTraegt(satz, versatz = radarVersatz) {
   return satz.bilder.has(t0) && (f < 1e-3 || satz.bilder.has(t1));
 }
 
+/** Zeitpunkt, den der DWD auch nach RADAR_VERSUCHE Anläufen nicht hergab. */
+const radarAufgegeben = (satz, t) => !satz.bilder.has(t) && (satz.fehler.get(t) || 0) >= RADAR_VERSUCHE;
+
+/** Wo das Abspielen weitergeht, wenn die Bilder zu diesem Versatz fehlen: der nächste geladene Zeitpunkt,
+ *  aufgegebene übergangen. null = dort lädt noch etwas, Infinity = danach kommt nichts mehr. */
+function radarWeiterAb(satz, versatz) {
+  const { t0 } = radarPaar(versatz), ab = satz.bilder.has(t0) ? t0 + 1 : t0;
+  for (const t of alleZeiten()) {
+    if (t < ab) continue;
+    if (satz.bilder.has(t)) return Math.round((t - radarRef) / 60000);
+    if (!radarAufgegeben(satz, t)) return null;
+  }
+  return Infinity;
+}
+
 /** Alles geladen, was zu holen geht — für das Abspielen nur die drei Stunden
  *  des Radars; im Modellabschnitt wartet es Bild für Bild (radarSatzTraegt). */
 function radarSatzFertig(satz, zeiten = radarZeiten()) {
-  return !!satz && zeiten.every(t => satz.bilder.has(t) || (satz.fehler.get(t) || 0) >= RADAR_VERSUCHE);
+  return !!satz && zeiten.every(t => satz.bilder.has(t) || radarAufgegeben(satz, t));
 }
 
 /** Fehlende Zeitpunkte holen, die um den Regler zuerst. */
@@ -5697,7 +5792,8 @@ function radarSpielSchritt(jetzt) {
   radarSpielZeit = jetzt;
   const ende = radarEnde();
   // Ist der neue Ausschnitt fertig, auch wenn das letzte Bild ein Fehlschlag war: jetzt wechseln
-  if (radarSatzNeu && radarSatzFertig(radarSatzNeu) && radarSatzTraegt(radarSatzNeu)) {
+  if (radarSatzNeu && radarSatzFertig(radarSatzNeu) && radarSatzNeu.bilder.size &&
+      (radarSatzTraegt(radarSatzNeu) || radarWeiterAb(radarSatzNeu, radarVersatz) !== null)) {
     radarSatzWeg(radarSatz);
     radarSatz = radarSatzNeu;
     radarSatzNeu = null;
@@ -5707,7 +5803,8 @@ function radarSpielSchritt(jetzt) {
   } else if (radarHaltRest > 0) {
     radarHaltRest -= dt;
     if (radarHaltRest <= 0) {
-      if (radarSatzTraegt(radarSatz, -RADAR_ZURUECK)) radarVersatz = -RADAR_ZURUECK;
+      const vorn = radarSatzTraegt(radarSatz, -RADAR_ZURUECK) ? -RADAR_ZURUECK : radarWeiterAb(radarSatz, -RADAR_ZURUECK);
+      if (vorn !== null && vorn < Infinity) radarVersatz = vorn;
       else radarHaltRest = 1;
     }
   } else if (radarVersatz >= ende) {
@@ -5716,6 +5813,12 @@ function radarSpielSchritt(jetzt) {
     const tempo = radarVersatz >= RADAR_VOR ? MODELL_TEMPO : RADAR_TEMPO;
     const weiter = Math.min(ende, radarVersatz + dt * tempo / 1000);
     if (radarSatzTraegt(radarSatz, weiter)) radarVersatz = weiter;
+    else {
+      // Fehlt ein Bild endgültig, darüber hinweg — bis v196 blieb das Abspielen davor stehen
+      const naechster = radarWeiterAb(radarSatz, weiter);
+      if (naechster === Infinity) radarHaltRest = RADAR_HALT;
+      else if (naechster !== null) radarVersatz = Math.min(ende, naechster);
+    }
   }
   radarLeisteWerte();
   radarZeichnenJetzt();
@@ -6106,7 +6209,7 @@ async function kmlLaden(db) {
     tx.oncomplete = () => ok((rq.result || [])
       .map(a => ({ ...a, objekte: geo.get(a.id) || [] }))
       .sort((a, b) => (a.angelegt || 0) - (b.angelegt || 0)));
-    tx.onerror = () => fehler(tx.error);
+    tx.onerror = tx.onabort = () => fehler(tx.error);      // auch: Speicher voll
   });
 }
 
@@ -6117,7 +6220,7 @@ async function kmlAblegen(akte, db) {
     tx.objectStore('akten').put(kmlKopf(akte));
     tx.objectStore('geo').put(akte.objekte, akte.id);
     tx.oncomplete = ok;
-    tx.onerror = () => fehler(tx.error);
+    tx.onerror = tx.onabort = () => fehler(tx.error);      // auch: Speicher voll
   });
 }
 
@@ -6129,7 +6232,7 @@ async function kmlKopfMerken(akte) {
       const tx = db.transaction('akten', 'readwrite');
       tx.objectStore('akten').put(kmlKopf(akte));
       tx.oncomplete = ok;
-      tx.onerror = () => fehler(tx.error);
+      tx.onerror = tx.onabort = () => fehler(tx.error);      // auch: Speicher voll
     });
   } catch { /* dann gilt der Schalter nur für diese Sitzung */ }
 }
@@ -6141,7 +6244,7 @@ async function kmlLoeschen(id) {
     tx.objectStore('akten').delete(id);
     tx.objectStore('geo').delete(id);
     tx.oncomplete = ok;
-    tx.onerror = () => fehler(tx.error);
+    tx.onerror = tx.onabort = () => fehler(tx.error);      // auch: Speicher voll
   });
 }
 
@@ -6337,6 +6440,11 @@ function kmlParse(xmlText) {
     const id = el.getAttribute('id');
     if (id) stile.set('#' + id, kmlStil(el));
   }
+  // Google Earth im Web: <gx:CascadingStyle kml:id="…"> trägt die Kennung, der Style darin keine
+  for (const el of doc.getElementsByTagNameNS('*', 'CascadingStyle')) {
+    const id = el.getAttribute('kml:id') || el.getAttribute('id'), st = kmlErst(el, 'Style');
+    if (id && st) stile.set('#' + id, kmlStil(st));
+  }
   for (const el of doc.getElementsByTagNameNS('*', 'StyleMap')) {
     const id = el.getAttribute('id');
     if (!id) continue;
@@ -6471,8 +6579,10 @@ function gpxParse(xmlText) {
 /* ---------- DXF (12.11.2026 gewünscht; DWG bewusst nicht — erst nach DXF umwandeln) ----------
  * ASCII-DXF aus CAD und Vermessung. Gelesen werden aus ENTITIES: POINT, LINE, LWPOLYLINE, POLYLINE
  * (mit VERTEX), 3DFACE, CIRCLE, ARC, SPLINE, TEXT, MTEXT und INSERT (Blockbezug als Punkt, Attribute
- * wie Punktnummer als Name und Daten). Bögen in Polylinien (bulge) werden zur Sehne. Die Koordinaten
- * sind Planwerte; welches System, wählt man beim Öffnen (dxfSystemWaehlen) — vorgeschlagen nach den
+ * wie Punktnummer als Name und Daten). Bögen in Polylinien (bulge) werden unterteilt (bis v196 zur Sehne:
+ * R 300, 100 m lang lag 4 m daneben). Objekte im Papierbereich (Planrahmen, Gruppe 67) bleiben weg; Objekte mit
+ * eigener Hochachse (Gruppe 210–230, gespiegelt gezeichnete Bögen und Blöcke) werden ins Weltsystem gedreht.
+ * Die Koordinaten sind Planwerte; welches System, wählt man beim Öffnen (dxfSystemWaehlen) — vorgeschlagen nach den
  * Zahlen. DB_REF und DHDN sehen gleich aus und sind daran nicht zu unterscheiden. */
 const DHDN = { tx: 598.1, ty: 73.7, tz: 418.2, rx: -0.202, ry: -0.045, rz: 2.455, s: 6.7 };   // EPSG:1777 als Coordinate Frame, 1–3 m
 const DXF_ACI = ['#000000', '#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff', '#ffffff', '#808080', '#c0c0c0'];
@@ -6507,11 +6617,37 @@ function dxfLesen(text) {
   const zahl = (g, code, vor = 0) => { const v = parseFloat(wert(g, code)); return Number.isFinite(v) ? v : vor; };
   const alle = (g, code) => g.filter(q => q[0] === code).map(q => parseFloat(q[1]));
   const kopf = g => ({ layer: wert(g, 8, '0'), aci: parseInt(wert(g, 62, '256'), 10) });
+  /* Teilung eines Bogens: höchstens 5 cm Stich zwischen zwei Punkten, höchstens 10° — bei R 1000 lägen 10° schon 3,8 m daneben */
+  const teilung = (r, grad) => Math.min(720, Math.max(2, Math.ceil(grad / Math.min(10, 2 * Math.acos(Math.max(0, 1 - 0.05 / r)) * 180 / Math.PI))));
   const kreis = (cx, cy, cz, r, a0 = 0, a1 = 360) => {
     if (a1 <= a0) a1 += 360;
-    const n = Math.max(8, Math.ceil((a1 - a0) / 10)), pts = [];
+    const n = Math.max(8, teilung(r, a1 - a0)), pts = [];
     for (let k = 0; k <= n; k++) { const w = (a0 + (a1 - a0) * k / n) * Math.PI / 180; pts.push([cx + r * Math.cos(w), cy + r * Math.sin(w), cz]); }
     return pts;
+  };
+  /* Polylinie mit Bögen: wulst[j] gehört zum Stück ab Punkt j, tan(Öffnungswinkel / 4), plus = links herum */
+  const mitBogen = (pts, wulst) => {
+    if (!wulst.some(b => b)) return pts;
+    const raus = [pts[0]];
+    for (let j = 0; j + 1 < pts.length; j++) {
+      const p = pts[j], q = pts[j + 1], b = wulst[j] || 0, dx = q[0] - p[0], dy = q[1] - p[1], c = Math.hypot(dx, dy);
+      if (b && c > 0) {
+        const h = (1 - b * b) / (4 * b), mx = (p[0] + q[0]) / 2 - dy * h, my = (p[1] + q[1]) / 2 + dx * h;
+        const w = 4 * Math.atan(b), a0 = Math.atan2(p[1] - my, p[0] - mx), r = Math.hypot(p[0] - mx, p[1] - my);
+        const n = teilung(r, Math.abs(w) * 180 / Math.PI);
+        for (let k = 1; k < n; k++) raus.push([mx + r * Math.cos(a0 + w * k / n), my + r * Math.sin(a0 + w * k / n), p[2] + (q[2] - p[2]) * k / n]);
+      }
+      raus.push(q);
+    }
+    return raus;
+  };
+  /* Objektsystem → Weltsystem („arbitrary axis algorithm“ von Autodesk) für Objekte mit eigener Hochachse */
+  const insWelt = (n, pts) => {
+    const l = Math.hypot(...n) || 1, [nx, ny, nz] = n.map(v => v / l);
+    let a = Math.abs(nx) < 1 / 64 && Math.abs(ny) < 1 / 64 ? [nz, 0, -nx] : [-ny, nx, 0];
+    const la = Math.hypot(...a); a = a.map(v => v / la);
+    const b = [ny * a[2] - nz * a[1], nz * a[0] - nx * a[2], nx * a[1] - ny * a[0]];
+    return pts.map(([x, y, z]) => [x * a[0] + y * b[0] + z * nx, x * a[1] + y * b[1] + z * ny, x * a[2] + y * b[2] + z * nz]);
   };
   const mtextRein = t => t.replace(/\\[PpNn]/g, ' ').replace(/\\[A-Za-z][^;]*;/g, '').replace(/[{}]/g, '').replace(/\\(.)/g, '$1').trim();
   while (i < paare.length) {
@@ -6527,23 +6663,30 @@ function dxfLesen(text) {
     }
     if (abschnitt !== 'ENTITIES') { i++; continue; }
     const { typ, g } = leseEntity();
-    const k = kopf(g);
+    const k = kopf(g), vorher = objekte.length;
     const xs = alle(g, 10), ys = alle(g, 20), zs = alle(g, 30);
+    let imObjektsystem = ['LWPOLYLINE', 'CIRCLE', 'ARC', 'TEXT', 'INSERT'].includes(typ);
     if (typ === 'POINT') objekte.push({ art: 'p', pts: [[xs[0], ys[0], zs[0] || 0]], ...k });
     else if (typ === 'LINE') objekte.push({ art: 'l', pts: [[xs[0], ys[0], zs[0] || 0], [zahl(g, 11), zahl(g, 21), zahl(g, 31)]], ...k });
     else if (typ === 'LWPOLYLINE') {
-      const el = zahl(g, 38), pts = xs.map((x, j) => [x, ys[j], el]);
-      if (zahl(g, 70) & 1 && pts.length > 2) pts.push(pts[0]);
-      if (pts.length > 1) objekte.push({ art: 'l', pts, ...k });
+      const el = zahl(g, 38), pts = xs.map((x, j) => [x, ys[j], el]), wulst = [];
+      let nr = -1;
+      for (const [code, w] of g) { if (code === 10) nr++; else if (code === 42 && nr >= 0) wulst[nr] = parseFloat(w) || 0; }
+      if (zahl(g, 70) & 1 && pts.length > 1) pts.push(pts[0]);
+      if (pts.length > 1) objekte.push({ art: 'l', pts: mitBogen(pts, wulst), ...k });
     } else if (typ === 'POLYLINE') {
-      const zu = zahl(g, 70) & 1, pts = [];
+      const zu = zahl(g, 70) & 1, pts = [], wulst = [];
+      imObjektsystem = !(zahl(g, 70) & (8 | 16 | 64));      // 3D-Polylinien und Netze stehen schon im Weltsystem
       while (i < paare.length && paare[i][1] !== 'SEQEND') {
         const vtx = leseEntity();
-        if (vtx.typ === 'VERTEX' && !(zahl(vtx.g, 70) & 128 && !(zahl(vtx.g, 70) & 64))) pts.push([zahl(vtx.g, 10), zahl(vtx.g, 20), zahl(vtx.g, 30)]);
+        if (vtx.typ === 'VERTEX' && !(zahl(vtx.g, 70) & 128 && !(zahl(vtx.g, 70) & 64))) {
+          wulst[pts.length] = zahl(vtx.g, 42);
+          pts.push([zahl(vtx.g, 10), zahl(vtx.g, 20), zahl(vtx.g, 30)]);
+        }
       }
       if (i < paare.length) leseEntity();         // SEQEND
-      if (zu && pts.length > 2) pts.push(pts[0]);
-      if (pts.length > 1) objekte.push({ art: 'l', pts, ...k });
+      if (zu && pts.length > 1) pts.push(pts[0]);
+      if (pts.length > 1) objekte.push({ art: 'l', pts: mitBogen(pts, wulst), ...k });
     } else if (typ === '3DFACE') {
       const pts = [10, 11, 12, 13].map(cx => [zahl(g, cx), zahl(g, cx + 10), zahl(g, cx + 20)]);
       if (pts[3].join() === pts[2].join()) pts.pop();
@@ -6573,6 +6716,11 @@ function dxfLesen(text) {
       const nameAt = daten.find(([n]) => /^(p(unkt)?[-_ ]?n(umme)?r|pkt|nr|nummer|name|bez(eichnung)?|punkt(nummer)?)$/i.test(n))
         || (daten.length && !/^urn:/i.test(daten[0][1]) ? daten[0] : null);
       objekte.push({ art: 'p', pts: [[xs[0], ys[0], zs[0] || 0]], name: nameAt ? nameAt[1] : '', block: wert(g, 2, ''), daten, ...k });
+    }
+    if (zahl(g, 67) === 1) objekte.length = vorher;          // Papierbereich: Planrahmen in mm, keine Lage
+    else if (imObjektsystem) {
+      const n = [zahl(g, 210), zahl(g, 220), zahl(g, 230, 1)];
+      if (n[0] || n[1] || n[2] < 0) for (let o = vorher; o < objekte.length; o++) objekte[o].pts = insWelt(n, objekte[o].pts);
     }
   }
   for (const o of objekte) if (o.aci === 256 || !(o.aci > 0)) o.aci = layerFarbe.get(o.layer) || 7;
@@ -6692,10 +6840,12 @@ async function dxfParse(text, name) {
   }
   const objekte = [];
   let sLat = 90, wLon = 180, nLat = -90, oLon = -180;
-  const grad = p => {
-    const k = dxfNachGrad(p[0], p[1], sys, beta);
+  /* Einzelne Objekte weit weg (Reste am Nullpunkt, Schriftfelder): Bis v196 zählte nur der Rahmen um alles,
+   * und die Karte zoomte auf halb Europa. */
+  let daneben = 0;
+  const nah = k => k[0] > 45 && k[0] < 57 && k[1] > 4 && k[1] < 20;
+  const rahmen = k => {
     if (k[0] < sLat) sLat = k[0]; if (k[0] > nLat) nLat = k[0]; if (k[1] < wLon) wLon = k[1]; if (k[1] > oLon) oLon = k[1];
-    return k;
   };
   for (const o of roh) {
     const farbe = dxfFarbe(o.aci);
@@ -6704,13 +6854,17 @@ async function dxfParse(text, name) {
     // Nur Geometrie (12.11.2026 so gewünscht): Texte fallen weg, Punkte ohne Namen — keine Schilder.
     // Attribute wie Punktnummer stehen weiter in den Daten des Punkts.
     if (o.text) continue;
+    const grad = o.pts.map(p => dxfNachGrad(p[0], p[1], sys, beta));
+    if (!grad.every(nah)) { daneben++; continue; }
+    grad.forEach(rahmen);
     if (o.art === 'p') {
       const zz = o.pts[0][2];
-      objekte.push({ art: 'p', koord: grad(o.pts[0]), ...(zz ? { hoehe: zz } : {}), name: '', text: '', daten, ordner: o.layer, stil });
+      objekte.push({ art: 'p', koord: grad[0], ...(zz ? { hoehe: zz } : {}), name: '', text: '', daten, ordner: o.layer, stil });
     } else {
-      objekte.push({ art: 'l', koord: o.pts.map(grad), name: '', text: '', daten, ordner: o.layer, stil });
+      objekte.push({ art: 'l', koord: grad, name: '', text: '', daten, ordner: o.layer, stil });
     }
   }
+  if (daneben && objekte.length) toast(`${name}: ${daneben} ${daneben === 1 ? 'Objekt' : 'Objekte'} weit außerhalb weggelassen.`);
   const inDe = nLat > 47 && sLat < 55.2 && oLon > 5.5 && wLon < 15.2;
   if (!inDe) throw new Error('liegt mit diesem Koordinatensystem nicht in Deutschland');
   return { objekte, titel: '', grenzen: [[sLat, wLon], [nLat, oLon]], sys };
@@ -6749,21 +6903,26 @@ async function csvParse(text, name) {
   // Kopfzeile: in den ersten beiden Spalten mit Zahlen stehen dort keine
   const kopf = zeilen[0].filter(t => isFinite(zahl(t))).length < 2 ? zeilen.shift().map(t => t.toLowerCase()) : null;
   const spalte = muster => kopf ? kopf.findIndex(t => muster.test(t)) : -1;
-  let iR = spalte(/^(rechts|ost|east|easting|x|e|y_?gk|rw)/), iH = spalte(/^(hoch|nord|north|northing|y|n|hw)/);
-  let iZ = spalte(/^(höhe|hoehe|hohe|h|z|nhn|elev|height)/), iC = spalte(/^(code|art|kennung|typ|type|cod)/);
+  /* Einzelne Buchstaben nur als ganzes Wort: „n“ traf sonst „Name“ und „Nr“, „h“ den „Hochwert“ (bis v196
+   * stand dann 5 491 200 m als Höhe am Punkt). Geodätisch benannt ist es andersherum: Y = Rechts, X = Hoch. */
+  let iR = spalte(/^(rechts|ost|east|y_?gk|rw|x(?!_?gk)(?![a-zäöüß])|e(?![a-zäöüß]))/);
+  let iH = spalte(/^(hoch|nord|north|x_?gk|hw|y(?!_?gk)(?![a-zäöüß])|n(?![a-zäöüß]))/);
+  let iZ = spalte(/^(höhe|hoehe|hohe|nhn|hnn|hnhn|elev|height|h(?![a-zäöüß])|z(?![a-zäöüß]))/), iC = spalte(/^(code|art|kennung|typ|type|cod)/);
   let iN = spalte(/^(name|punkt|pkt|nr|nummer|id|pnr)/);
+  const probe = zeilen.slice(0, 50), n = probe.length;
+  const mittel = i => { const w = probe.map(z => zahl(z[i])).filter(isFinite).sort((a, b) => a - b); return w.length >= n * 0.9 ? w[w.length >> 1] : NaN; };
+  const istHoch = v => v > 5.0e6 && v < 6.2e6;
+  if (iR >= 0 && iH >= 0 && istHoch(mittel(iR)) && !istHoch(mittel(iH))) [iR, iH] = [iH, iR];
   if (iR < 0 || iH < 0) {
     /* Ohne (passende) Kopfzeile: Rechts- und Hochwert sind zwei benachbarte Spalten mit Zahlen, die nach
      * Landeskoordinaten aussehen (Rechts ≥ 100 000, Hoch 5,0–6,2 Mio.) — so wird eine nummerierte erste
      * Spalte nicht zum Rechtswert. Höhe: die Spalte danach, wenn sie Zahlen trägt oder leer ist. Name: die
      * Spalte davor. Code: die erste Spalte hinter Hochwert bzw. Höhe. */
-    const probe = zeilen.slice(0, 50), n = probe.length;
     const breite = Math.max(...probe.map(z => z.length));
-    const mittel = i => { const w = probe.map(z => zahl(z[i])).filter(isFinite).sort((a, b) => a - b); return w.length >= n * 0.9 ? w[w.length >> 1] : NaN; };
     iR = -1;
     for (let i = 0; i + 1 < breite && iR < 0; i++) {
       const r = mittel(i), h = mittel(i + 1);
-      if (r >= 1e5 && h > 5.0e6 && h < 6.2e6) iR = i;
+      if (r >= 1e5 && istHoch(h)) iR = i;
     }
     if (iR < 0) throw new Error('keine Spalten mit Rechts- und Hochwert gefunden');
     iH = iR + 1;
@@ -6839,7 +6998,8 @@ async function gpxHoehenNachtragen(akte) {
       geaendert = true;
     } catch (err) { console.warn(err); }
   }
-  if (!geaendert) return;
+  // Inzwischen gelöscht? Dann nicht wieder ablegen — sie stand sonst beim nächsten Start wieder da
+  if (!geaendert || !kmlAkten.includes(akte)) return;
   try { await kmlAblegen(akte); } catch (err) { console.warn(err); }
   kmlListe();
 }
@@ -7560,7 +7720,8 @@ async function kmlOeffnen(dateien) {
       if (dwg) buf = await dwgNachDxf(buf, datei.name);
       const istZip = !dwg && buf.byteLength > 4 && new DataView(buf).getUint32(0, false) === 0x504b0304;
       const dxf = dwg || (!istZip && istDxf(datei.name, buf));
-      const roh = istZip ? await kmzText(buf) : dxf ? dxfDekodieren(buf) : kmlDekodieren(buf);
+      // CSV aus Excel ist meist Windows-1252 — wie bei DXF erst UTF-8 versuchen
+      const roh = istZip ? await kmzText(buf) : dxf || /\.(csv|txt)$/i.test(datei.name) ? dxfDekodieren(buf) : kmlDekodieren(buf);
       const gpx = !istZip && !dxf && istGpx(datei.name, roh);
       const csv = !istZip && !dxf && !gpx && istCsv(datei.name, roh);
       const geparst = dxf ? await dxfParse(roh, datei.name) : gpx ? gpxParse(roh) : csv ? await csvParse(roh, datei.name) : kmlParse(roh);
@@ -7933,12 +8094,11 @@ async function ifgAnlageWaehlen(nr, latlng, anlage) {
 
 /** Eine Betriebsstelle aus der Auflage — dieselbe Leiste wie aus der Suche. */
 function ifgStelleZeigen(t) {
+  streckeLauf++;
   reihe = []; reiheAktiv = 0; reiheFehler = [];
   neuerPunktInfoZu();
   view.km = null;
   view.point = { ...t, quality: 'betriebsstelle' };
-  gleiswegZuletzt = null;
-  if (trackLayer) trackLayer.clearLayers();
   drawPoint();
   renderBottom();
 }
@@ -8352,19 +8512,17 @@ function drawMilestones() {
 
 function drawPoint() {
   pointLayer.clearLayers();
-  pointMarker = null;
 
   if (reihe.length > 1) {
     reihe.forEach((r, i) => {
-      const m = pinZeichnen(r.punkt, r.km, i === reiheAktiv, i);
-      if (i === reiheAktiv) pointMarker = m;
+      pinZeichnen(r.punkt, r.km, i === reiheAktiv, i);
     });
     return;
   }
   if (!view.point) return;
   // Gewählte Anlage oder Betriebsstelle: die Anlage selbst hervorgehoben statt des Pins (03.12.2026, so gewünscht)
-  if (anlageArt(view.point)) { pointMarker = anlageMarke(view.point, view.km); return; }
-  pointMarker = pinZeichnen(view.point, view.km, true, -1);
+  if (anlageArt(view.point)) { anlageMarke(view.point, view.km); return; }
+  pinZeichnen(view.point, view.km, true, -1);
 }
 
 /* ---- Gewählte Anlage hervorheben (03.12.2026) ----
@@ -8474,8 +8632,6 @@ function reiheWaehlen(i) {
   reiheAktiv = i;
   view.km = r.km;
   view.point = r.punkt;
-  gleiswegZuletzt = r.pfad || null;
-  zeichneGleiswegNeu();
   drawPoint();
   renderBottom();
   updateHash();
@@ -9512,6 +9668,8 @@ const laserAdressen = new Map();   // Kachel → Adresse
 let laserImSpeicher = new Set();
 let laserLaedt = null;       // { art, nr, von, wert, gesamt } während des Ladens
 let laserWerk = null;
+let laserErsatzLauf = 0;       // zählt bei Abbrechen und Beenden hoch, damit eine überholte Ersatzwolke nicht mehr aufgeht
+let laserGeladenLand = null;   // Land der offenen 3D-Ansicht — „Dichter laden“ bleibt dabei
 let laserLayer = null, laserRasterLayer = null, laserRahmen = null;
 let laserFehler = '';
 let laserGezogen = 0;        // Zeit des letzten Ziehens — der Tipp danach setzt nicht neu
@@ -9571,6 +9729,7 @@ function laserEnde(zeigen = true) {
   laserStelle = null;
   laserZiel = null;
   laserLaedt = null;
+  laserErsatzLauf++;
   // Mit dem Worker geht auch der Speicher der Kacheln
   if (laserWerk) { laserWerk.terminate(); laserWerk = null; }
   /* Ein laufendes Speichern endet mit: Fertige Kacheln bleiben auf dem Gerät, die
@@ -9691,12 +9850,15 @@ const xmlText = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quo
 function flurstMitte(ringe) {
   let best = null, bestA = 0;
   for (const r of ringe) {
+    /* Relativ zur ersten Ecke: Mit vollen Koordinaten (Brandenburg 33 368 000 / 5 808 000) frisst die Rundung
+     * das Ergebnis — die Nummern lagen dort bis v196 im Mittel 15 m daneben. */
+    const [x0, y0] = r[0];
     let a = 0, cx = 0, cy = 0;
     for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
-      const f = r[j][0] * r[i][1] - r[i][0] * r[j][1];
-      a += f; cx += (r[j][0] + r[i][0]) * f; cy += (r[j][1] + r[i][1]) * f;
+      const xj = r[j][0] - x0, yj = r[j][1] - y0, xi = r[i][0] - x0, yi = r[i][1] - y0, f = xj * yi - xi * yj;
+      a += f; cx += (xj + xi) * f; cy += (yj + yi) * f;
     }
-    if (Math.abs(a) > bestA) { bestA = Math.abs(a); best = { r, c: a ? [cx / (3 * a), cy / (3 * a)] : r[0] }; }
+    if (Math.abs(a) > bestA) { bestA = Math.abs(a); best = { r, c: a ? [x0 + cx / (3 * a), y0 + cy / (3 * a)] : r[0] }; }
   }
   if (!best) return null;
   if (laserImUmriss(best.r, ...best.c)) return best.c;
@@ -10537,7 +10699,11 @@ async function laserLaden(auswahl = null) {
   // Alle Kacheln aus einem Land (Bayern, NRW und Brandenburg grenzen nicht aneinander; nur bei „Kacheln“ ließe sich mischen).
   // An einer Grenze (Ulm/Neu-Ulm, 04.12.2026) gilt das Land der gewählten Stelle: Die Ersatzwolke nimmt alle Kacheln
   // (jenseits der Grenze bleibt sie leer), Laserpunkte nur die Kacheln, die das Land berühren.
-  const mitteLand = laserStelle && laserArt !== 'kacheln' ? laserLandBei(...lzZurueck(laserStelle.e, laserStelle.n)) : null;
+  // Bei Rechteck, Kreis und Polygon zählt deren Mitte (bis v196 nur die Stelle des Rahmens — am Ulmer Münster hieß es
+  // sonst „nur Kacheln aus einem Land“), in der Limitbox das Land der offenen Ansicht.
+  const mitteVon = pts => [0, 1].map(j => (Math.min(...pts.map(p => p[j])) + Math.max(...pts.map(p => p[j]))) / 2);
+  const mitteStelle = laserUmrissArt() ? laserUmriss && mitteVon(laserUmriss) : laserStelle && laserArt !== 'kacheln' ? [laserStelle.e, laserStelle.n] : null;
+  const mitteLand = auswahl && laserGeladenLand ? laserGeladenLand : mitteStelle ? laserLandBei(...lzZurueck(...mitteStelle)) : null;
   if (mitteLand && LASER_LAENDER[mitteLand] && namen.some(k => laserLaenderVon(k).includes(mitteLand))) {
     if (!LASER_LAENDER[mitteLand].ersatz) namen = namen.filter(k => laserLaenderVon(k).includes(mitteLand));
   }
@@ -10575,9 +10741,26 @@ async function laserLaden(auswahl = null) {
   laserLaedt = { art: 'laden', nr: 0, von: kacheln.length, wert: 0, gesamt: 0 };
   laserFehler = '';
   laserLeiste();
+  let lebt = !!laserWerk;            // hat sich der Worker schon einmal gemeldet?
   if (!laserWerk) laserWerk = new Worker('laser-werk.js');
+  /* Der Worker lädt nicht (ohne Netz nach einem Update) oder stirbt — ohne das blieb „Laden …“ für immer stehen */
+  laserWerk.onerror = ev => {
+    console.warn('Laser-Worker', ev.message || ev);
+    if (laserWerk) { laserWerk.terminate(); laserWerk = null; }
+    laserImSpeicher = new Set();
+    const text = navigator.onLine === false ? 'Ohne Netz fehlt der Programmteil für die Laserpunkte — einmal mit Netz öffnen.'
+      : !lebt ? 'Der Programmteil für die Laserpunkte ließ sich nicht laden — bitte noch einmal versuchen.'
+      : 'Der Ladevorgang ist abgestürzt — vermutlich zu wenig Arbeitsspeicher.';
+    if (laserExportMelden) laserExportMelden({ art: 'fehler', text });
+    if (!laserLaedt) return;
+    laserLaedt = null;
+    laserFehler = text;
+    if (laserSchliessen) laserSchliessen.hinweis(text);
+    laserLeiste();
+  };
   laserWerk.onmessage = async ev => {
     const m = ev.data;
+    lebt = true;
     if (m.art === 'vorrat') {
       laserImSpeicher = new Set(m.kacheln);
       laserRasterZeichnen();
@@ -10616,6 +10799,7 @@ async function laserLaden(auswahl = null) {
         if (!laserAn) return;                // beim ersten Mal lädt three.js — inzwischen beendet?
         const da = namen.filter(k => !m.fehlen.includes(k));
         laserGeladenUmriss = umriss;
+        laserGeladenLand = landKey;
         // Die alte Ansicht ersetzen, ohne den Eintrag der Zurück-Wache zurückzunehmen (die neue braucht ihn)
         if (laserSchliessen) { laserTausch = true; try { laserSchliessen(); } finally { laserTausch = false; } }
         laserSchliessen = laserAnsicht(m, { kachel: da.join(', '), quelle: land.quelle, quelleKurz: land.quelleKurz, lazName: land.lazName, seite, nurBoden,
@@ -10714,7 +10898,7 @@ async function laserErsatzLaden(landKey, land, namen, auswahl) {
   const unterzeile = umriss ? `${auswahl ? 'Limitbox' : laserArt === 'rechteck' ? 'Rechteck' : laserArt === 'kreis'
     ? `Kreis r = ${Math.round(laserKreisRadius(umriss)).toLocaleString('de-DE')} m` : 'Polygon'} · ${flaecheText(laserUmrissFlaeche(umriss))}`
     : laserArt === 'kacheln' ? `${namen.length} ${namen.length === 1 ? 'Kachel' : 'Kacheln'} · ${seite} × ${seite} m` : null;
-  const ansichtOffen = !!laserSchliessen;
+  const ansichtOffen = !!laserSchliessen, lauf = ++laserErsatzLauf;
   laserLaedt = { art: 'ersatz', nr: 0, von: 1, wert: 0, gesamt: 0 };
   laserFehler = '';
   laserLeiste();
@@ -10724,18 +10908,20 @@ async function laserErsatzLaden(landKey, land, namen, auswahl) {
     daten = await laserErsatzDaten(land.ersatz, bereich, umriss, zoneVersatz(LASER_ZONE[landKey] || 32));
   } catch (err) {
     console.warn(err);
+    if (lauf !== laserErsatzLauf) return;
     laserLaedt = null;
     laserFehler = err.message || 'Das Geländemodell ließ sich nicht laden.';
     if (ansichtOffen && laserSchliessen) laserSchliessen.hinweis(laserFehler);
     laserLeiste();
     return;
   }
+  if (lauf !== laserErsatzLauf || !laserAn) return;      // abgebrochen, beendet oder schon neu gestartet
   laserLaedt = null;
-  if (!laserAn) return;
   try {
     const { laserAnsicht } = await import('./laser.js');
-    if (!laserAn) return;
+    if (lauf !== laserErsatzLauf || !laserAn) return;
     laserGeladenUmriss = umriss;
+    laserGeladenLand = landKey;
     if (laserSchliessen) { laserTausch = true; try { laserSchliessen(); } finally { laserTausch = false; } }
     laserSchliessen = laserAnsicht(daten, { kachel: namen.join(', '), quelle: land.quelle, quelleKurz: land.quelleKurz,
       lazName: land.lazName, datenName: land.datenName, seite, nurBoden: false,
@@ -10911,7 +11097,7 @@ async function laserGeraetLesen() {
 /** Die Wahl auf dem Gerät speichern, Kachel für Kachel im eigenen Worker. */
 async function laserSpeichern() {
   if (laserSpeichert || !laserHatWahl()) return;
-  const namen = laserKacheln().filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0);
+  const namen = laserKacheln().filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0 && !laserErsatzKachel(k));
   if (!namen.length) return;
   // Bekannte Größen gegen den freien Platz — durch den Worker ist sie meist unbekannt
   const bekannt = namen.reduce((s, k) => s + Math.max(0, laserGroessen.get(k) || 0), 0);
@@ -10962,9 +11148,26 @@ async function laserSpeichern() {
       : m.art === 'abgebrochen' ? `Abgebrochen — ${gespeichert}.`
       : `${m.text} ${S.fertig ? `(${gespeichert}.)` : ''}`.trim();
     laserGeraetLesen();
+    if (S.fertig) laserProgrammVorhalten();
   };
   laserSpeicherWerk.postMessage({ art: 'speichern', kacheln });
   laserLeiste();
+}
+
+/* Gespeicherte Kacheln sollen auch ohne Netz aufgehen: Die 3D-Ansicht gehört nicht zur App-Hülle (rund 1,7 MB, die
+ * die meisten nie brauchen) und liegt nur nach Gebrauch im Vorrat — den jedes Update leert. Liegt Laser auf dem
+ * Gerät, werden ihre Dateien deshalb nach dem Start einmal geholt; der Service Worker legt sie ab. */
+const LASER_PROGRAMM = ['laser.js', 'laser-werk.js', 'regen.js', 'vendor/three/three.module.js', 'vendor/three/OrbitControls.js',
+  'vendor/copc/copc.js', 'vendor/copc/laz-perf.wasm'];
+async function laserProgrammVorhalten() {
+  try {
+    if (navigator.onLine === false || !window.caches || !navigator.serviceWorker || !navigator.serviceWorker.controller) return;
+    const ordner = await (await navigator.storage.getDirectory()).getDirectoryHandle('laser');      // fehlt er: nichts gespeichert
+    let etwas = false;
+    for await (const name of ordner.keys()) if (name.endsWith('.laz')) { etwas = true; break; }
+    if (!etwas) return;
+    for (const f of LASER_PROGRAMM) if (!await caches.match(new URL(f, location.href).href)) await (await fetch(f)).arrayBuffer();
+  } catch (err) { /* nichts gespeichert, kein Netz oder kein Zugriff — beim nächsten Start wieder */ }
 }
 
 /** Größe der entpackten Fassung: 15 Byte je Punkt; ohne Punktzahl grob dreimal das LAZ (gemessen 2,4 ×). */
@@ -11254,7 +11457,11 @@ function laserLeiste() {
   if (speichernBtn) speichernBtn.addEventListener('click', laserSpeichern);
   laserGeraetBinden(b);
   const abbrechen = $('#laserAbbrechenBtn');
-  if (abbrechen) abbrechen.addEventListener('click', () => { if (laserWerk) laserWerk.postMessage({ art: 'abbrechen' }); });
+  if (abbrechen) abbrechen.addEventListener('click', () => {
+    // Die Ersatzwolke entsteht ohne Worker: Da gilt der Lauf als überholt, was noch lädt, landet im Vorrat
+    if (laserLaedt && laserLaedt.art === 'ersatz') { laserErsatzLauf++; laserLaedt = null; laserLeiste(); return; }
+    if (laserWerk) laserWerk.postMessage({ art: 'abbrechen' });
+  });
   updateBH();
   schieneSync();
 }
@@ -11793,7 +12000,8 @@ async function profGebLaden() {
   profGebLaedt = true;
   profLeiste();
   try {
-    const geb = await gebaeudeImSchnitt(profLinie(), dgm);
+    // Ohne LoD2 im Land (NRW, Tschechien) bleibt es bei null — „keine im Schnitt“ hieße, es wäre nachgesehen worden
+    const geb = gebGibtEs(profLinie(), dgm) ? await gebaeudeImSchnitt(profLinie(), dgm) : null;
     if (lauf !== profLauf || dgm !== profDgm) return;
     profGeb = geb;
   } catch (err) {
@@ -11824,11 +12032,9 @@ function profGebKnopf() {
 }
 
 function profKennwerte(dgm = profDgm, dom = profDom, domDgm = profDomDgm) {
-  let min = Infinity, max = -Infinity, erst = NaN, letzt = NaN;
+  let min = Infinity, max = -Infinity;
   for (const z of dgm.hoehe) {
     if (!Number.isFinite(z)) continue;
-    if (Number.isNaN(erst)) erst = z;
-    letzt = z;
     if (z < min) min = z;
     if (z > max) max = z;
   }
@@ -11838,7 +12044,8 @@ function profKennwerte(dgm = profDgm, dom = profDom, domDgm = profDomDgm) {
     dom.hoehe.forEach((z, i) => { const d = z - domDgm[i]; if (d > best) { best = d; wo = i; } });
     if (wo >= 0) obj = { hoehe: best, station: dom.station[wo] };
   }
-  return { min, max, dh: letzt - erst, obj };
+  // Nur mit Höhen an beiden Enden — „B minus A“ aus zwei Stellen mitten im Schnitt wäre falsch
+  return { min, max, dh: dgm.hoehe[dgm.hoehe.length - 1] - dgm.hoehe[0], obj };
 }
 
 /** Höhensystem eines Profils: „Bpv“, wo die Höhen nur aus Tschechien stammen, sonst „NHN“. */
@@ -12141,10 +12348,15 @@ async function gleisLage(ref, km) {
 
 /** Einheitsvektor [Ost, Nord] in Richtung steigender Kilometer, aus der Lage
  *  5 m davor und danach. Nacheinander, nicht gleichzeitig: Beide fragen sonst
- *  denselben noch fehlenden Abschnitt der Strecke doppelt ab. */
+ *  denselben noch fehlenden Abschnitt der Strecke doppelt ab.
+ *  Kennt InfraGO den Kilometer, kommen beide Lagen vom selben Abschnitt, an seinem Ende einseitig:
+ *  Vor km 0,000 gibt es keinen, und die OSM-Steine liegen einige Meter daneben — bis v196 gab es am
+ *  Streckenanfang und -ende kein oder ein verdrehtes Querprofil. */
 async function gleisRichtung(ref, km) {
-  const a = await gleisLage(ref, km - 0.005);
-  const b = await gleisLage(ref, km + 0.005);
+  const strecke = await ifgStrecke(ref).catch(() => null), l0 = strecke && ifgLageJetzt(strecke, km), g = l0 && l0.g;
+  const auf = g && g.hi - g.lo >= 0.004;
+  const a = auf ? ifgAufAbschnitt(g, Math.max(g.lo, km - 0.005)) : await gleisLage(ref, km - 0.005);
+  const b = auf ? ifgAufAbschnitt(g, Math.min(g.hi, km + 0.005)) : await gleisLage(ref, km + 0.005);
   if (!a || !b) return null;
   const [ea, na] = utm32Hin(a.lat, a.lon), [eb, nb] = utm32Hin(b.lat, b.lon);
   const l = Math.hypot(eb - ea, nb - na);
@@ -12313,8 +12525,14 @@ const PDF_DOP = {
   by: 'https://geoservices.bayern.de/od/wms/dop/v1/dop20?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0' +
     '&LAYERS=by_dop20c&STYLES=&CRS=EPSG:25832&FORMAT=image/jpeg',
   bw: 'https://owsproxy.lgl-bw.de/owsproxy/ows/WMS_LGL-BW_ATKIS_DOP_20_C?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0' +
-    '&LAYERS=IMAGES_DOP_20_RGB&STYLES=&CRS=EPSG:25832&FORMAT=image/jpeg'
+    '&LAYERS=IMAGES_DOP_20_RGB&STYLES=&CRS=EPSG:25832&FORMAT=image/jpeg',
+  // NRW und Tschechien (24.12.2026): Bis v196 fragte das PDF dort den bayerischen Dienst, der weiß antwortet
+  nw: 'https://www.wms.nrw.de/geobasis/wms_nw_dop?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0' +
+    '&LAYERS=nw_dop_rgb&STYLES=&CRS=EPSG:25832&FORMAT=image/jpeg',
+  cz: 'https://ags.cuzk.gov.cz/arcgis1/services/ORTOFOTO/MapServer/WMSServer?SERVICE=WMS&REQUEST=GetMap&VERSION=1.3.0' +
+    '&LAYERS=0&STYLES=&CRS=EPSG:25832&FORMAT=image/jpeg'
 };
+const PDF_DOP_NAME = { nw: 'DOP', cz: 'Ortofoto ČR' };
 const PDF_RAND = 36;
 
 /** Ein Profil in den Rahmen box {x, y, w}; f ist das Höhenfenster. Liefert die Höhe. */
@@ -12523,12 +12741,14 @@ function dbrefEllAufschlag(lat, lon) {
   return Math.hypot(xe, ye) / Math.cos(p) - N;
 }
 
-/** ETRS89 (Grad) → DB_REF Gauß-Krüger im Streifen 3 oder 4: [Rechts, Hoch]. */
+/** ETRS89 (Grad) → DB_REF Gauß-Krüger im Streifen 2, 3 oder 4: [Rechts, Hoch]. */
 function dbrefGk(lat, lon, streifen) { return gkHin(lat, lon, streifen, DBREF); }
 
-/* Die Streifengrenze liegt bei 10,5° O, mitten durch Bayern. Nahe daran
- * (±0,5°) stehen beide Streifen da — welcher im Plan gilt, ist dort nicht klar. */
+/* Die Streifengrenze liegt bei 10,5° O, mitten durch Bayern, die nächste bei 7,5° O durch NRW.
+ * Nahe daran (±0,5°) stehen beide Streifen da — welcher im Plan gilt, ist dort nicht klar. */
 function dbrefStreifen(lon) {
+  if (Math.abs(lon - 7.5) < 0.5) return [2, 3];
+  if (lon < 7.5) return [2];
   if (Math.abs(lon - 10.5) < 0.5) return [3, 4];
   return [lon < 10.5 ? 3 : 4];
 }
@@ -12558,9 +12778,9 @@ function pdfAngaben(z) {
     raus.push(['Höhe am Gleis', `${hm(profWertBei(dgm, dgm.ecken[g.mitteIndex]))} ü. ${hoehenSystem(dgm)}`, 'Gelände in der Gleisachse am gesuchten km']);
     const ng = profNeigung(dgm);
     if (Number.isFinite(ng)) raus.push(['Neigung', `${profVz(ng)} ‰`, 'Ausgleichsgerade über den Schnitt; plus: steigt mit km']);
-    raus.push(['Höhenunterschied', `${profVz(kw.dh)} m`, 'Gelände am Ende minus am Anfang'], ['Gleislänge', messText(dgm.laenge)]);
+    raus.push(['Höhenunterschied', Number.isFinite(kw.dh) ? `${profVz(kw.dh)} m` : '–', 'Gelände am Ende minus am Anfang'], ['Gleislänge', messText(dgm.laenge)]);
   } else {
-    raus.push(['Länge', messText(dgm.laenge)], ['Höhenunterschied', `${profVz(kw.dh)} m`, 'Gelände bei B minus bei A'],
+    raus.push(['Länge', messText(dgm.laenge)], ['Höhenunterschied', Number.isFinite(kw.dh) ? `${profVz(kw.dh)} m` : '–', 'Gelände bei B minus bei A'],
       ['Tiefster / höchster', `${hm(kw.min)} / ${hm(kw.max)}`, `Gelände im ganzen Schnitt, ü. ${hoehenSystem(dgm)}`]);
     if (z.versatz) raus.push(['Versetzt', `${z.versatz > 0 ? '+' : '−'}${nfM.format(Math.abs(z.versatz))} m`, 'parallel, plus: links von A→B']);
   }
@@ -12591,6 +12811,7 @@ function pdfGenauigkeit(s, x, y, quellen) {
     quellen.gebBw && ['LoD2 BW', 'ohne Angabe des LGL'],
     quellen.dop && ['Luftbild DOP20', 'Lage ±0,4–0,6 m'],
     quellen.dopBw && ['Luftbild DOP20', 'ohne Angabe des LGL'],
+    (quellen.dopNw || quellen.dopCz) && ['Luftbild', 'ohne Angabe in der App'],
   ].filter(Boolean);
   s.text(x, y, 'Genauigkeit', { groesse: 7.5, fett: true, farbe: F.text });
   y += 10;
@@ -12678,8 +12899,8 @@ async function pdfSchnittSeite(dok, z, { titel, nr = 1, gesamt = 1, serie = null
    * bayerische wie bisher — der Rahmen um Bayern reicht weit nach Württemberg,
    * nach Lage allein ließe sich das nicht entscheiden. */
   const gl = pdfLaender([z.dgm, ...(serie || []).map(q => q.dgm)]);
-  const mitBild = await pdfKarte(dok, s, kbox, linien, { hervor, schilder, land: gl.bw && !gl.by ? 'bw' : 'by' });
-  s.text(kbox.x, kbox.y + kbox.h + 10, mitBild ? `Luftbild DOP20${serie ? ` · ${serie.length} Schnitte, alle ${PDF_SERIE.schritt} m` : ''}` : '',
+  const mitBild = await pdfKarte(dok, s, kbox, linien, { hervor, schilder, land: ['by', 'bw', 'nw', 'cz'].find(l => gl[l]) || 'by' });
+  s.text(kbox.x, kbox.y + kbox.h + 10, mitBild ? `Luftbild ${PDF_DOP_NAME[mitBild] || 'DOP20'}${serie ? ` · ${serie.length} Schnitte, alle ${PDF_SERIE.schritt} m` : ''}` : '',
     { groesse: 7, farbe: F.fein });
   let ay = kbox.y + kbox.h + 30;
   for (const [k, v, erkl] of pdfAngaben(z)) {
@@ -12690,12 +12911,15 @@ async function pdfSchnittSeite(dok, z, { titel, nr = 1, gesamt = 1, serie = null
     ay += 12.5;
   }
   const dom = z.dom ? profLaender(z.dom) : {}, geb = gebLaender([z.geb, ...(serie || []).map(q => q.geb)]);
-  const quellen = { dom: !!z.dom, geb: !!z.geb, dop: mitBild === 'by', dopBw: mitBild === 'bw', osm: !!g, ...gl,
+  const quellen = { dom: !!z.dom, geb: !!z.geb, dop: mitBild === 'by', dopBw: mitBild === 'bw', dopNw: mitBild === 'nw', dopCz: mitBild === 'cz', osm: !!g, ...gl,
     domBy: !!dom.by, domBw: !!dom.bw, domStand: z.dom ? domName(z.dom).replace(/^\S+ ?/, '') : '', gebBy: geb.by, gebBw: geb.bw };
   pdfGenauigkeit(s, kbox.x, ay + 6, quellen);
   pdfFuss(s, nr, gesamt, quellen);
   return quellen;
 }
+
+/** Gibt es für den Schnitt überhaupt LoD2, also Kacheln eines Landes, aus dem auch das Gelände kommt? */
+const gebGibtEs = (punkte, dgm) => { const l = pdfLaender([dgm]); return gebKachelnFuer(punkte).some(([, , land]) => l[land]); };
 
 /** Aus welchen Ländern die Gebäude im Schnitt stammen — die ALKIS-Kennung
  *  beginnt mit DEBY bzw. DEBW. */
@@ -12726,8 +12950,8 @@ function pdfFuss(s, nr, gesamt, quellen) {
   const teile = [
     bvv && `${bvv}: Bayerische Vermessungsverwaltung – www.geodaten.bayern.de, CC BY 4.0, bearbeitet.`,
     lgl && `${lgl} in BW: LGL-BW (${new Date().getFullYear()}), dl-de/by-2-0, www.lgl-bw.de, bearbeitet.`,
-    quellen.nw && 'Gelände DGM1 in NRW: Geobasis NRW, dl-de/zero-2-0, www.opengeodata.nrw.de.',
-    quellen.cz && 'Gelände in Tschechien: DMR 5G (Höhen Bpv), ČÚZK – www.cuzk.gov.cz, CC BY 4.0, bearbeitet.',
+    quellen.nw && `Gelände DGM1${quellen.dopNw ? ', Luftbild DOP' : ''} in NRW: Geobasis NRW, dl-de/zero-2-0, www.opengeodata.nrw.de.`,
+    quellen.cz && `Gelände${quellen.dopCz ? ' und Luftbild' : ''} in Tschechien: DMR 5G (Höhen Bpv)${quellen.dopCz ? ', Ortofoto ČR' : ''}, ČÚZK – www.cuzk.gov.cz, CC BY 4.0, bearbeitet.`,
     quellen.osm && 'Kilometrierung und Gleislage: DB InfraGO, Infrastrukturdaten (Mobilithek), CC BY 4.0, bearbeitet; ' +
       'wo InfraGO die Strecke nicht führt: © OpenStreetMap-Mitwirkende, ODbL.'
   ].filter(Boolean);
@@ -12786,8 +13010,9 @@ async function profPdfErstellen(art) {
         const q = await gpQuerPunkte(g.ref, km, W);
         if (!q) continue;
         const dgm = await hoehenProfil(q.punkte, 'dgm1');
-        const dom = z.dom ? await hoehenProfil(q.punkte, 'dom20', { maxPunkte: 6000 }) : null;
-        const geb = z.geb ? await gebaeudeImSchnitt(q.punkte, dgm) : null;
+        const oben = z.dom ? await hoehenProfil(q.punkte, 'dom20', { maxPunkte: 6000 }) : null;
+        const dom = oben && oben.hoehe.some(Number.isFinite) ? oben : null;
+        const geb = z.geb && gebGibtEs(q.punkte, dgm) ? await gebaeudeImSchnitt(q.punkte, dgm) : null;
         serie.push({ km, ...q, dgm, dom, geb });
       }
       if (!serie.length) throw new Error('kein Querschnitt bestimmbar');
@@ -12835,7 +13060,7 @@ async function profPdfErstellen(art) {
     await pdfAusgeben(datei, titel);
   } catch (err) {
     profPdf = null;
-    profLeiste();
+    if (profModus) profLeiste();
     toast(`PDF nicht erstellt (${err.message}).`);
   }
 }
@@ -12843,7 +13068,7 @@ async function profPdfErstellen(art) {
 function profPdfStand(t) {
   profPdf = { laeuft: t };
   const el = $('#profPdfStand');
-  if (el) el.textContent = t; else profLeiste();
+  if (el) el.textContent = t; else if (profModus) profLeiste();
 }
 
 /** Ein PDF ansehen, bevor man es teilt (03.12.2026 gewünscht): in der App im PDF-Betrachter des Handys
@@ -12867,7 +13092,9 @@ async function pdfRaus(datei, titel) {
 }
 
 async function pdfAusgeben(datei, titel) {
-  profPdf = await pdfRaus(datei, titel);
+  const raus = await pdfRaus(datei, titel);
+  if (!profModus) { profPdf = null; if (raus) toast('PDF verworfen — das Profil wurde geschlossen.'); return; }
+  profPdf = raus;
   profLeiste();
 }
 
@@ -13056,7 +13283,7 @@ function mappeLeiste() {
 function mappeStandSetzen(t) {
   mappeStand = t;
   const el = $('#bottom .mappe-stand');
-  if (el && t) el.textContent = t; else mappeLeiste();
+  if (el && t) el.textContent = t; else if (mappeOffen) mappeLeiste();
 }
 
 async function mappePdf() {
@@ -13079,9 +13306,10 @@ async function mappePdf() {
         let dom = null, domDgm = null;
         if (mitDom) {
           dom = await hoehenProfil(q.punkte, 'dom20', { maxPunkte: 6000 });
-          domDgm = await hoehenWerte('dgm1', dom.ost, dom.nord);
+          if (dom.hoehe.some(Number.isFinite)) domDgm = await hoehenWerte('dgm1', dom.ost, dom.nord);
+          else dom = null;
         }
-        const geb = mitGeb ? await gebaeudeImSchnitt(q.punkte, dgm) : null;
+        const geb = mitGeb && gebGibtEs(q.punkte, dgm) ? await gebaeudeImSchnitt(q.punkte, dgm) : null;
         schnitte.push({ g: { ref, km, art: 'quer', mitte: q.mitte }, dgm, dom, domDgm, geb,
           linie: q.punkte, versatz: 0, breite: W, laenge: gpLaenge(), wahl });
       } catch (err) {
@@ -13878,9 +14106,8 @@ async function useLineAt(ref, seeds, lat, lon) {
       try {
         const genau = await kmEntlangGleis(ref, lat, lon);
         if (genau && genau.offset <= 400) {
-          const { pfad, ...punkt } = genau;      // der Verlauf gehört auf die Karte, nicht in den Zustand
+          const { pfad, ...punkt } = genau;      // der Verlauf gehört nicht in den Zustand
           applyPoint(ref, punkt.km, punkt);
-          zeichneGleisweg(pfad);
           return;
         }
         if (genau) {
@@ -13933,6 +14160,7 @@ function showPicker(refs, seeds, lat, lon) {
 /* ============================ Punkt setzen & anzeigen ============================ */
 
 function applyPoint(ref, km, result) {
+  streckeLauf++;
   view.hervor = false;   // ab jetzt trägt der Pin die Farbe, auch nach dem Schließen
   reihe = [];          // ein einzelner Punkt löst die Reihe ab
   reiheAktiv = 0;
@@ -13941,8 +14169,6 @@ function applyPoint(ref, km, result) {
   view.ref = ref;
   view.km = km;
   view.point = result;
-  gleiswegZuletzt = null;                    // Gleis-Overlay gehört zum alten Punkt
-  if (trackLayer) trackLayer.clearLayers();
 
   $('#ref').value = ref;
   $('#km').value = fmtKm(km);
@@ -15079,6 +15305,14 @@ function routeKopfZeichnen() {
   });
   feld.addEventListener('blur', () => {
     if (!routeAn) return;
+    // Getipptes ohne Auswahl verwirft das Feld, wie bei den Stopps: Sonst stand da ein anderer Start als der gerechnete.
+    // Ohne Namen ist der Start der eigene Standort.
+    if (routeStart && !routeWartetAufOrt && !routeKarteWahl) {
+      routeSuchLauf++;
+      clearTimeout(routeSuchTimer);
+      routeSuchText = routeStartName || ROUTE_MEIN_ORT;
+      routeVomOrt = !routeStartName;
+    }
     routeTreffer = [];
     routeTrefferZeigen();
     routeKopfZeichnen();     // was beim Tippen liegen blieb (Wert, Platzhalter)
@@ -15176,13 +15410,10 @@ function showError(msg, selbstZuMs = 0) {
 function closeBottom() {
   view.point = null;
   view.hervor = false;
-  pointMarker = null;
   reihe = [];
   reiheAktiv = 0;
   reiheFehler = [];
   if (pointLayer) pointLayer.clearLayers();
-  gleiswegZuletzt = null;
-  if (trackLayer) trackLayer.clearLayers();
   $('#bottom').hidden = true;
   $('#bottom').innerHTML = '';
   updateBH();
@@ -15381,7 +15612,7 @@ async function search() {
     setBusy(true);
     try {
       clearTimeout(ortTimer);
-      await ortSuchen(frei);
+      if (!await ortSuchen(frei)) return;      // weitergetippt oder nicht erreichbar, beides steht schon da
       if (suggestEintraege.length) suggestEintraege[0].tun();
       else toast(`Nichts zu „${frei}“ gefunden.`);
     } finally {
@@ -15398,6 +15629,7 @@ async function search() {
   if (!ref) { toast('Bitte eine Streckennummer eingeben.'); $('#ref').focus(); return; }
 
   setBusy(true);
+  let lauf = 0;
   try {
     if (!kmRaw) { await streckeZeigen(ref); return; }
 
@@ -15407,14 +15639,16 @@ async function search() {
     const km = toKm(kmRaw);
     if (!isFinite(km)) { toast('Kilometer nicht lesbar — z. B. 12,5 oder 14+250.'); return; }
 
+    lauf = ++streckeLauf;
     reihe = []; reiheAktiv = 0; reiheFehler = [];
     view.ref = ref;
     const res = await gleisGenau(ref, km, await resolvePoint(ref, km));
+    if (lauf !== streckeLauf) return;      // inzwischen etwas anderes gewählt
     applyPoint(ref, km, res);
-    if (res.pfad) { const { pfad, ...rest } = res; view.point = rest; zeichneGleisweg(pfad); }
+    if (res.pfad) { const { pfad, ...rest } = res; view.point = rest; }
     sichtSetzen([res.lat, res.lon], Math.max(map.getZoom(), 15));
   } catch (err) {
-    showError(err.message || 'Abfrage fehlgeschlagen.');
+    if (!lauf || lauf === streckeLauf) showError(err.message || 'Abfrage fehlgeschlagen.');
   } finally {
     setBusy(false);
   }
@@ -15425,11 +15659,12 @@ async function search() {
  * Cursor schon im Kilometerfeld steht — bis Oktober 2026 sprang Enter dort nur
  * weiter, und die Strecke kam erst mit dem zweiten. */
 async function streckeZeigen(ref) {
+  const lauf = ++streckeLauf;
   reihe = []; reiheAktiv = 0; reiheFehler = [];
   view.ref = ref;
   view.km = null;            // sonst trüge der Link noch den Kilometer der letzten Suche
   const st = await ifgStrecke(ref).catch(() => null);
-  if (String(view.ref) !== ref) return;      // inzwischen etwas anderes gesucht
+  if (lauf !== streckeLauf) return;      // inzwischen etwas anderes gesucht — auch: der Kilometer zu dieser Strecke
   if (st) {
     view.point = null;
     view.hervor = true;
@@ -15445,7 +15680,9 @@ async function streckeZeigen(ref) {
       `Auf die Linie tippen setzt einen Punkt.`);
     return;
   }
-  await coverage(ref, 0);
+  try { await coverage(ref, 0); }
+  catch (err) { if (lauf === streckeLauf) throw err; return; }
+  if (lauf !== streckeLauf) return;
   const e = lineCache.get(ref);
   if (!e.sorted.length) { showError(`Für Strecke ${ref} sind keine Kilometersteine erfasst — Nummer prüfen.`); return; }
   view.point = null;
@@ -15478,6 +15715,7 @@ async function searchReihe(ref, tokens) {
     return;
   }
 
+  const lauf = ++streckeLauf;
   neuerPunktInfoZu();
   const kms = tokens.map(toKm);
   const unlesbar = tokens.filter((t, i) => !isFinite(kms[i]));
@@ -15498,9 +15736,11 @@ async function searchReihe(ref, tokens) {
     showStatus(`Rechnet ${i + 1} von ${kms.length} — km ${fmtKm(kms[i])} …`);
     try {
       const res = await gleisGenau(ref, kms[i], await resolvePoint(ref, kms[i]));
+      if (lauf !== streckeLauf) return;
       const { pfad, ...punkt } = res;
       reihe.push({ km: kms[i], punkt, pfad: pfad || null });
     } catch (err) {
+      if (lauf !== streckeLauf) return;
       fehler.push(`km ${fmtKm(kms[i])}: ${err.message || 'nicht bestimmbar'}`);
     }
   }
@@ -15514,8 +15754,6 @@ async function searchReihe(ref, tokens) {
   reiheAktiv = 0;
   view.km = reihe[0].km;
   view.point = reihe[0].punkt;
-  gleiswegZuletzt = reihe[0].pfad || null;
-  zeichneGleiswegNeu();
   drawPoint();
   drawMilestones();
   renderBottom();
@@ -15933,15 +16171,18 @@ async function liveKmRechnen() {
     punkt.standort = { genau };
     liveKm = { ref, km: punkt.km, punkt };
   } catch (err) {
+    if (!liveKmAn) return;
     /* Eine laufende Anzeige darf nicht mit einer Fehlermeldung im Weg stehen,
      * und die Ursache ist hier immer dieselbe Klasse: fehlende Daten. */
     liveKm = null;
     liveGrund = 'Kilometer hier nicht bestimmbar';
   } finally {
     liveRechnet = false;
-    liveVon = { lat, lon, ref: view.ref };
-    liveKmZeichnen();
-    liveLeiste();
+    if (liveKmAn) {
+      liveVon = { lat, lon, ref: view.ref };
+      liveKmZeichnen();
+      liveLeiste();
+    } else liveVergessen();      // währenddessen beendet: Was die Rechnung noch hinschrieb, wieder weg
   }
 }
 
@@ -16957,12 +17198,14 @@ async function ortSuchen(text) {
 
   /* Beides zugleich: Die Betriebsstelle ist in dieser App meist das Gemeinte,
    * der Ort die Antwort darauf, wenn es keine gibt. */
+  let ausfall = 0;
+  const leer = () => { ausfall++; return []; };
   const [ifgStellen, ormStellen, orte] = await Promise.all([
     ifgStellenSuchen(text).catch(() => []),
-    searchFacility(text).catch(() => []),
-    searchOrt(text, sig).catch(() => [])
+    searchFacility(text).catch(leer),
+    searchOrt(text, sig).catch(leer)
   ]);
-  if (mein !== ortZaehler) return;   // inzwischen weitergetippt
+  if (mein !== ortZaehler) return false;   // inzwischen weitergetippt
 
   /* Die Betriebsstellen der DB InfraGO zuerst: Sie liegen auf dem Gerät, tragen
    * die Strecken mit Kilometer und kennen auch Abzweige und Blockstellen. Von
@@ -16991,20 +17234,23 @@ async function ortSuchen(text) {
   ];
 
   if (!treffer.length) {
-    suggestMeldung(`Nichts zu „${esc(text)}“ gefunden.`);
-    return;
+    // „Nichts gefunden“ stimmt nur, wenn die Dienste auch geantwortet haben
+    suggestMeldung(ausfall === 2 ? 'Die Ortssuche ist nicht erreichbar.' : `Nichts zu „${esc(text)}“ gefunden.`);
+    return ausfall < 2;
   }
 
   suggestSetzen(treffer.map(t => ({
     html: i => suggestZeile(i, t.art === 'stelle' ? IKON_BAHN : ikonOrt(t), t.name, t.sub),
     tun: () => trefferWaehlen(t)
   })));
+  return true;
 }
 
 /* Ein Treffer wird zum Punkt auf der Karte — mit derselben unteren Leiste wie
  * alles andere, also samt Koordinate, Google-Maps-Knopf und Teilen. */
 function trefferWaehlen(t) {
   if (!t) return;
+  streckeLauf++;
   pushRecentOrt(t);
   // Die Zeile zeigt danach, was gewählt wurde -- nicht mehr das Bruchstück,
   // das zum Suchen gereicht hat.
@@ -17020,8 +17266,6 @@ function trefferWaehlen(t) {
   view.point = t.art === 'stelle'
     ? { ...t.roh, quality: 'betriebsstelle' }
     : { lat: t.lat, lon: t.lon, quality: 'ort', name: t.name, sub: t.sub };
-  gleiswegZuletzt = null;
-  if (trackLayer) trackLayer.clearLayers();
 
   drawPoint();
   renderBottom();
@@ -17582,8 +17826,11 @@ function readHash() {
 }
 
 async function share() {
-  const url = location.origin + location.pathname + location.hash;
-  const title = reihe.length > 1
+  // Ein Ort, eine Adresse, eine Betriebsstelle ohne Kilometer: Der Link der App kennt nur Strecke und Kilometer,
+  // bis v196 ging deshalb der zuletzt gesuchte Kilometer hinaus — hier die Stelle selbst
+  const ort = view.point && view.km == null && reihe.length < 2 ? view.point : null;
+  const url = ort ? gmapsUrl(ort.lat, ort.lon) : location.origin + location.pathname + location.hash;
+  const title = ort ? ort.name || fmtCoord(ort.lat, ort.lon) : reihe.length > 1
     ? `Strecke ${view.ref} · ${reihe.length} Kilometer`
     : view.point && view.km != null
       ? `Strecke ${view.ref} km ${fmtKm(view.km)}`
@@ -17623,11 +17870,11 @@ async function wetterHolen() {
   webcamsHolen(lat, lon);   // nebenher, dieselbe Stelle
   try {
     let hoehe = NaN;
-    try { hoehe = (await hoeheHolen(lat, lon)).h; } catch { /* ohne DGM nimmt der Dienst seine eigene Höhe */ }
+    try { hoehe = (await hoeheHolen(+lat.toFixed(3), +lon.toFixed(3))).h; } catch { /* ohne DGM nimmt der Dienst seine eigene Höhe */ }
     const q = new URLSearchParams({ latitude: lat.toFixed(3), longitude: lon.toFixed(3), timezone: 'Europe/Berlin',
       current: 'temperature_2m,relative_humidity_2m,surface_pressure' });
     if (Number.isFinite(hoehe)) q.set('elevation', hoehe.toFixed(1));
-    const r = await fetch(`${WETTER_URL}?${q}`);
+    const r = await fetch(`${WETTER_URL}?${q}`, { signal: AbortSignal.timeout(10000) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
     const j = await r.json(), c = j.current;
     const eins = new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
@@ -17645,7 +17892,8 @@ async function wetterHolen() {
     ort.append(om);
     wetterZuletzt = Date.now();
   } catch (err) {
-    ort.textContent = navigator.onLine === false ? 'Ohne Netz gibt es keine Wetterwerte.' : `Nicht erreichbar (${err.message}).`;
+    ort.textContent = navigator.onLine === false ? 'Ohne Netz gibt es keine Wetterwerte.'
+      : `Nicht erreichbar (${err.name === 'TimeoutError' ? 'keine Antwort' : err.message}).`;
   }
   wetterLaeuft = false;
 }
@@ -18219,6 +18467,9 @@ function boot() {
 
   if ('serviceWorker' in navigator && window.isSecureContext) {
     navigator.serviceWorker.register('sw.js').catch(() => { /* Offlinebetrieb ist optional */ });
+    // Nach dem Start in Ruhe, und noch einmal, wenn ein Update übernommen hat (es leert den Vorrat)
+    setTimeout(laserProgrammVorhalten, 12000);
+    navigator.serviceWorker.addEventListener('controllerchange', () => setTimeout(laserProgrammVorhalten, 5000));
   }
   versionZeigen();
 }

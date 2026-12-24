@@ -202,8 +202,8 @@ class PdfDokument {
       const s = new Blob([roh]).stream().pipeThrough(new CompressionStream('deflate'));
       return { daten: new Uint8Array(await new Response(s).arrayBuffer()), filter: ' /Filter /FlateDecode' };
     };
-    const pdfText = t => '(' + pdfCodes(t).map(c => c === 40 || c === 41 || c === 92 ? '\\' + String.fromCharCode(c)
-      : c < 127 ? String.fromCharCode(c) : '\\' + c.toString(8).padStart(3, '0')).join('') + ')';
+    // Infofelder sind PDFDocEncoding, nicht WinAnsi: „–“ stand im Fenstertitel als „Œ“. UTF-16 gilt überall.
+    const infoText = t => '<FEFF' + Array.from(String(t).split(''), z => z.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '>';
 
     schreib('%PDF-1.4\n');
     schreib(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));   // Binärmarke: „die Datei ist nicht reiner Text"
@@ -217,7 +217,7 @@ class PdfDokument {
     objekt(4, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>');
     const jetzt = new Date(), zz = n => String(n).padStart(2, '0');
     const datum = `D:${jetzt.getFullYear()}${zz(jetzt.getMonth() + 1)}${zz(jetzt.getDate())}${zz(jetzt.getHours())}${zz(jetzt.getMinutes())}${zz(jetzt.getSeconds())}`;
-    objekt(5, `<< /Title ${pdfText(this.titel)} /Author ${pdfText(this.autor)} /Producer (Topovo) /CreationDate (${datum}) >>`);
+    objekt(5, `<< /Title ${infoText(this.titel)} /Author ${infoText(this.autor)} /Producer (Topovo) /CreationDate (${datum}) >>`);
     this.bilder.forEach((b, i) => {
       const farbraum = b.kanaele === 1 ? '/DeviceGray' : b.kanaele === 4 ? '/DeviceCMYK' : '/DeviceRGB';
       objekt(ersteBild + i, `<< /Type /XObject /Subtype /Image /Width ${b.breite} /Height ${b.hoehe} ` +

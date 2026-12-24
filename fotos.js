@@ -226,7 +226,7 @@ async function fotoSpeicher(art, wert) {
     const st = tx.objectStore('fotos');
     const rq = art === 'alle' ? st.getAll() : art === 'weg' ? st.delete(wert) : art === 'leeren' ? st.clear() : st.put(wert);
     tx.oncomplete = () => ok(rq.result);
-    tx.onerror = () => fehler(tx.error);
+    tx.onerror = tx.onabort = () => fehler(tx.error);      // auch: Speicher voll
   });
 }
 
