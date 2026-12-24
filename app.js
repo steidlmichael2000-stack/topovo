@@ -4231,6 +4231,7 @@ function setBase(which, still = false) {
   prefs.base = which;
   grundAnwenden();
   if (prefs.theme === 'auto' && themaVorher !== (which === 'dark')) applyTheme();
+  lesenSetzen();
 
   // Die Rahmen sind grob; wo sie nicht greifen, bleibt der Grund sicher leer
   const c = map.getCenter();
@@ -12171,10 +12172,12 @@ function profLeiste() {
   if (g) {
     const art = (wert, text) => `<button type="button" data-gpart="${wert}" aria-pressed="${g.art === wert}"` +
       `${g.art === wert ? ' class="is-on"' : ''}>${text}</button>`;
+    const seit = Math.round(performance.now() - gpArtSeit);
     // Nur „Profil": Quer oder längs sagt der Umschalter daneben, und auf dem Handy braucht das ? die Breite
     kopf = '<p class="bb-title">Profil</p>' +
       `<span class="tag warn" title="Strecke ${esc(g.ref)}">km ${fmtKm(g.km)}</span>` +
-      `<span class="prof-art" role="group" aria-label="Schnitt">${art('quer', 'Quer')}${art('laengs', 'Längs')}</span>`;
+      `<span class="prof-art${seit < 260 ? ` gleitet" style="--seit:-${seit}ms` : ''}" role="group" aria-label="Schnitt">` +
+      `${art('quer', 'Quer')}${art('laengs', 'Längs')}</span>`;
   } else {
     const v = `${profVersatz > 0 ? '+' : '−'}${nfM.format(Math.abs(profVersatz))} m`;
     kopf = '<p class="bb-title">Profil</p>' +
@@ -12189,6 +12192,9 @@ function profLeiste() {
     kopf += '<button type="button" class="prof-teilen" id="profPdfBtn" aria-label="Als PDF" title="Als PDF — danach ansehen, teilen oder speichern">' +
       '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="17.5" cy="5.5" r="2.6"/><circle cx="6.5" cy="12" r="2.6"/>' +
       '<circle cx="17.5" cy="18.5" r="2.6"/><path d="M8.74 10.68 15.26 6.82M8.74 13.32l6.52 3.86"/></svg></button>';
+  } else if (g) {
+    // Platz halten, solange das Gelände lädt: Quer | Längs sprang sonst beim Umschalten 44 px hin und zurück
+    kopf += '<span class="prof-teilen" style="visibility:hidden" aria-hidden="true"></span>';
   }
   const oben = `
     <button type="button" id="bbClose" class="bb-close" aria-label="Profil beenden">
@@ -12258,6 +12264,8 @@ function profLeiste() {
   });
   b.querySelectorAll('[data-pdf]').forEach(k => k.addEventListener('click', () => profPdfTipp(k.dataset.pdf)));
   b.querySelectorAll('[data-gpart]').forEach(k => k.addEventListener('click', () => gpArtWechseln(k.dataset.gpart)));
+  const gleitet = b.querySelector('.prof-art.gleitet');
+  if (gleitet) gleitet.addEventListener('animationend', () => gleitet.classList.remove('gleitet'));
 
   const bild = $('#profBild');
   if (bild) profBildSetzen(bild);
@@ -12473,10 +12481,12 @@ function gpWeiteSetzen(w) {
   gpRechnen();
 }
 
+let gpArtSeit = -Infinity;        // wann umgeschaltet wurde: die Markierung gleitet hinüber (.prof-art.gleitet)
 function gpArtWechseln(art) {
   const g = profGleis;
   if (!g || g.art === art) return;
   g.art = prefs.gpArt = art;
+  gpArtSeit = performance.now();
   saveStore();
   g.neuZeigen = true;
   // Das alte Diagramm zeigte den anderen Schnitt — es bleibt nicht stehen
@@ -15406,6 +15416,13 @@ function showError(msg, selbstZuMs = 0) {
   }
 }
 
+/** Leiste schließen: erst ausblenden lassen (style.css, „Zu“), dann leeren — sofort geleert bliebe solange
+ *  eine leere Hülle stehen. Steht bis dahin wieder etwas darin, bleibt es. */
+function leisteLeeren(el) {
+  el.hidden = true;
+  setTimeout(() => { if (el.hidden) el.innerHTML = ''; }, 200);
+}
+
 /** Anzeige wegdrücken — vor allem für den versehentlichen Tipp auf die Karte. */
 function closeBottom() {
   view.point = null;
@@ -15414,8 +15431,7 @@ function closeBottom() {
   reiheAktiv = 0;
   reiheFehler = [];
   if (pointLayer) pointLayer.clearLayers();
-  $('#bottom').hidden = true;
-  $('#bottom').innerHTML = '';
+  leisteLeeren($('#bottom'));
   updateBH();
   drawMilestones();        // die Strecke wieder blass, nicht mehr als Ergebnis hervorgehoben
 }
@@ -16686,7 +16702,7 @@ function abZeichnen() {
 function abLeiste() {
   const el = $('#ziel');
   if (!el) return;
-  if (!abAn) { el.hidden = true; el.innerHTML = ''; updateBH(); return; }
+  if (!abAn) { leisteLeeren(el); updateBH(); return; }
   el.hidden = false;
   if (abListeOffen || !abZiel) abListeZeigen(el); else abZielZeigen(el);
   updateBH();
@@ -17289,7 +17305,10 @@ function trefferWaehlen(t) {
 function openSheet() {
   leisteZu(false);
   suchZu();
+  if (sheetZuTimer) sheetZuklappen();
+  const war = $('#sheet').hidden;
   $('#sheet').hidden = false;
+  if (war) $('#sheet').scrollTop = 0;   // die alte Rollstellung merkt sich der Browser — am Handy quer fehlte oben die erste Zeile
   delete $('#sheet').dataset.nur;       // ganzes Menü; die Symbolspalte setzt danach einen Abschnitt
   document.body.classList.add('menue-offen');
   updateBH();
@@ -17302,16 +17321,28 @@ function openSheet() {
 }
 
 /* Beim Schließen klappen alle Abschnitte wieder zu: Das Menü öffnet jedes Mal
- * als kurze Übersicht der Überschriften. */
+ * als kurze Übersicht der Überschriften. Am Handy blendet es erst aus (style.css, „Zu“) und
+ * klappt danach zu, sonst schrumpfte es dabei; geht es vorher wieder auf, holt openSheet das nach. */
+let sheetZuTimer = 0;
+function sheetZuklappen() {
+  clearTimeout(sheetZuTimer);
+  sheetZuTimer = 0;
+  document.querySelectorAll('#sheet [data-sec]').forEach(b => { b.open = false; });
+  parzWahlZeigen(false);
+}
 function closeSheet() {
   // Lag der Tastaturfokus im Menü, geht er an den Menüknopf zurück statt ins Leere
-  const fokusZurueck = $('#sheet').contains(document.activeElement);
-  $('#sheet').hidden = true;
+  const sh = $('#sheet'), fokusZurueck = sh.contains(document.activeElement);
+  if (!sh.hidden && !SEITENLEISTE.matches) {
+    sh.style.setProperty('--zu-top', `${sh.offsetTop}px`);
+    sh.style.setProperty('--zu-hoch', `${sh.offsetHeight}px`);
+    clearTimeout(sheetZuTimer);
+    sheetZuTimer = setTimeout(sheetZuklappen, 200);
+  } else if (!sheetZuTimer) sheetZuklappen();
+  sh.hidden = true;
   document.body.classList.remove('menue-offen');
   updateBH();
   if (fokusZurueck) $('#menuBtn').focus();
-  document.querySelectorAll('#sheet [data-sec]').forEach(b => { b.open = false; });
-  parzWahlZeigen(false);
   $('#menuBtn').classList.remove('is-on');
   $('#menuBtn').setAttribute('aria-expanded', 'false');
   $('#menuBtn').setAttribute('aria-label', 'Einstellungen');
@@ -17429,7 +17460,17 @@ function applyPalette() {
   const el = document.documentElement;
   el.style.setProperty('--accent', ton.accent);
   el.style.setProperty('--accent-ink', ton.ink);
+  lesenSetzen();
   if (routeAn) routeZeichnen();     // die Linie trägt die Signalfarbe als festen Wert
+}
+
+/** Sagt style.css („Lesbarkeit“), wo Oberfläche und Kartengrund nicht zusammenpassen — dunkles Glas über der
+ *  hellen Karte, helles über der dunklen, beides über Luftbild und Relief. Passt es, kein Attribut. */
+function lesenSetzen() {
+  const grund = { dark: 'dunkel', dop: 'bild', relief: 'bild' }[prefs.base] || 'karte';
+  const el = document.documentElement, hell = istHell();
+  if (grund === (hell ? 'karte' : 'dunkel')) delete el.dataset.lesen;
+  else el.dataset.lesen = `${hell ? 'tag' : 'nacht'}-${grund}`;
 }
 
 /* ---------- Schnellzugriff (03.12.2026, so gewünscht) ----------
@@ -18240,6 +18281,8 @@ function bind() {
   on('#radarBtn', 'click', () => toggleOverlay('radar'));
   on('#camBtn', 'click', () => toggleOverlay('cam'));
   radarBinden();
+  // Safari zeigt :active beim Tippen nur, wenn irgendwo ein touchstart-Lauscher hängt (Drücken, style.css)
+  document.addEventListener('touchstart', () => {}, { passive: true });
   document.querySelectorAll('[data-theme]').forEach(b => b.addEventListener('click', () => {
     prefs.theme = b.dataset.theme;
     applyTheme();

@@ -573,6 +573,24 @@ MESSWERK bleibt, aber gerundet und mit Glas. Alles hängt an Tokens oben in `sty
 - Aufklapp-Animationen (`von-oben`, `von-unten`, `vom-knopf`, `einblenden`, Kurve `--auf`) nur mit
   transform/opacity, sonst stimmen die Höhen in `updateBH` nicht. Die Tour misst nach `animationend`.
 
+**Lesbarkeit und kleine Bewegungen** (24.12.2026, an der Probe `../_design/topovo-bewegung.html` gewählt):
+
+- `data-lesen` auf `<html>` (`lesenSetzen`, app.js) sagt, wo Oberfläche und Kartengrund nicht zusammenpassen:
+  `nacht-karte`, `nacht-bild`, `tag-dunkel`, `tag-bild` (`bild` = Luftbild und Relief). Dann bekommen die Glasflächen
+  über der Karte (Liste in `style.css`, „Lesbarkeit“ — **neue schwebende Flächen dort eintragen**) hellere bzw.
+  dunklere Töne für `--accent`, `--warn`, `--ok`, `--bad`, `--muted`, und das Glas dimmt bzw. hellt auf, was darunter
+  liegt (`brightness` in `--blur`) — es wird nicht dichter. Vorher stand Nebentext auf der hellen Karte bei 1,8 : 1,
+  jetzt über 4,5. Karte selbst und Laseransicht behalten die normalen Töne. Flächen und Linien nehmen `--accent-ton`
+  und `--warn-ton` (immer der normale Ton), nur Schrift und Symbole `--accent`/`--warn`.
+- Drücken: `button:active` verkleinert über die Eigenschaft `scale` (nicht `transform`), runde Knöpfe stärker, Zeilen
+  und Ziehgriffe gar nicht. Kein `scale` beim Darüberfahren.
+- Zu geht es in 0,14 s (`display … allow-discrete`, ältere Browser sofort). `hidden` steht dabei schon, das Fenster
+  liegt solange `absolute` an seinem Platz. Wer eine Leiste schließt **und** leert, nimmt `leisteLeeren`; das Menü
+  klappt seine Abschnitte erst nach dem Ausblenden zu (`sheetZuklappen`). Ab 1010 px wechselt die Leiste links sofort.
+- Menüabschnitte klappen am Handy in der Höhe auf (`::details-content`), Regler und × des Menüknopfs blenden
+  ineinander, Quer | Längs gleitet (`.gleitet`, `gpArtSeit`), gesetzter Punkt setzt auf, Sprechblase wächst aus der Spitze.
+  `prefers-reduced-motion` schaltet alles ab.
+
 **Feinschliff nach „unslop“** (02.12.2026, v175): Schriftgewichte nur 400/500/600 (600 für kleine Schrift direkt auf
 Karte/Luftbild und seltene Betonung), keine Großbuchstaben-Labels mit Sperrung mehr (normale Schreibweise, etwas größer),
 `--gap` 12 statt 10 px. Glas, Rundung und Knöpfe ohne Rahmen bleiben (der Skill würde Glas streichen — bewusst nicht).
