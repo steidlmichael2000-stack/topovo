@@ -868,7 +868,10 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   Quellenangabe oben setzt `quellenNeu` nach dem, was geladen ist.
 - **Auflagen** (05.11.2026): Streckenachsen der DB InfraGO (`laserAchsen`, alle Abschnitte jeder Strecke, die
   den Rahmen berührt — parallele mit), sichtbare KML-Objekte (`laserKml`, ohne KML-Höhen) und die gesuchte
-  Stelle (`laserZiel`, Knopf „3D“ `#laser3dBtn` in der Ergebnisleiste, nur Bayern → `laserAufErgebnis`).
+  Stelle (`laserZiel`, Knopf „3D“ `#laser3dBtn` in der Ergebnisleiste → `laserAufErgebnis`, „In 3D“ im gesetzten
+  Punkt; beide über `laserAufStelle`, wo es Laserpunkte gibt). Seit 24.12.2026 öffnet das nur die Tafel mit dem Kreis
+  um die Stelle, geladen wird erst mit „In 3D ansehen“ (so gewünscht) — `laserLaden()` dort nicht wieder anhängen.
+  Der Radius lässt sich auch an vier Griffen am Kreis ziehen (`laserEckeZiehen`, wie Rechteck und Rahmen).
   `laser.js` legt alles alle 1 m (Ausschnitt > 300 m: 2 m) per `bodenHoehe` auf den Laserboden, ohne
   Tiefentest (sichtbar unter Bäumen); ohne Boden im Umkreis von 32 m setzt die Linie aus. Schalter unter
   „Auflagen“ in der Tafel. Kleine Schilder, die ein großes berühren, treten über alle Gruppen zurück (`bild`).

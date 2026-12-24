@@ -10272,15 +10272,17 @@ function laserKatasterFarbe(wert) {
   syncButtons();
 }
 
-/* Aus dem Ergebnis heraus (Knopf „3D“): Rahmen auf den gesuchten Ort, laden,
- * und dort in der Ansicht hervorgehoben. */
+/* Aus dem Ergebnis heraus (Knopf „3D“): Kreis um den gesuchten Ort, der Ort
+ * nachher in der Ansicht hervorgehoben. */
 function laserAufErgebnis() {
   const p = view.point;
   if (!p) return;
   laserAufStelle(p.lat, p.lon, $('#bottom .bb-title') ? $('#bottom .bb-title').textContent : '');
 }
 
-/** Laserpunkte um eine Stelle öffnen (Suchergebnis oder gesetzter Punkt), die Stelle darin markiert. */
+/** Tafel „Laserpunkte“ mit einem Kreis um eine Stelle öffnen (Suchergebnis oder gesetzter Punkt), die Stelle
+ *  nachher in 3D markiert. Geladen wird erst mit „In 3D ansehen“ (24.12.2026 gewünscht; vorher lief der
+ *  Download von 40–250 MB sofort los, ohne dass sich Radius oder Art noch ändern ließen). */
 function laserAufStelle(lat, lon, text) {
   laserStart();
   // Ein Kreis um die gesuchte Stelle (18.11.2026 gewünscht, vorher das Quadrat des Rahmens)
@@ -10292,8 +10294,12 @@ function laserAufStelle(lat, lon, text) {
   laserUmriss = laserKreisPunkte(e, n, laserRadius);
   laserNeuGewaehlt();
   const { e0, n0, e1, n1 } = laserHuelle();
-  kartePassen(L.latLngBounds(laserEcken(e0, n0, e1, n1)), { padding: [30, 30], maxZoom: 17 });
-  laserLaden();
+  // Am Handy verdeckt die Tafel die untere Kartenhälfte: der Kreis gehört in den freien Teil darüber
+  // (ab 1010 px rechnet kartePassen die Spalte selbst ein)
+  const rand = blasenRand();
+  let oben = rand.autoPanPaddingTopLeft.y + 16, unten = rand.autoPanPaddingBottomRight.y + 16;
+  if (map.getSize().y - oben - unten < 120) oben = unten = 30;      // quer bleibt darüber kein Platz
+  kartePassen(L.latLngBounds(laserEcken(e0, n0, e1, n1)), { maxZoom: 17, paddingTopLeft: [30, oben], paddingBottomRight: [30, unten] });
 }
 
 /** Die Kacheln der Wahl: beim Rahmen die, die er berührt (eine bis vier). */
@@ -10369,11 +10375,12 @@ function laserRahmenZeichnen() {
 
 /* ---- Ecken greifen (03.12.2026, so gewünscht) ----
  * Rechteck: die gegriffene Ecke folgt, die gegenüberliegende bleibt stehen. Rahmen: bleibt ein Quadrat um seine
- * Mitte, die Ecke stellt die Seitenlänge (in den Stufen des Reglers, LASER_SEITE). Polygon und Kreis nicht — dort
- * gibt es Ecken bzw. den Radiusregler. Die Griffe liegen über dem Rahmen, der Rahmen selbst verschiebt weiter. */
+ * Mitte, die Ecke stellt die Seitenlänge (in den Stufen des Reglers, LASER_SEITE). Kreis (24.12.2026 gewünscht): vier
+ * Griffe am Rand stellen den Radius, die Mitte bleibt. Polygon nicht — dort gibt es Ecken. Die Griffe liegen über dem Rahmen, der Rahmen selbst verschiebt weiter. */
 let laserGriffe = [];
 function laserGriffEcken() {
   if (laserArt === 'rechteck' && laserUmriss && laserUmriss.length === 4) return laserUmriss;
+  if (laserArt === 'kreis' && laserUmriss) return [0, 1, 2, 3].map(i => laserUmriss[i * LASER_KREIS_ECKEN / 4]);
   if (laserArt === 'rahmen' && laserStelle && !laserGanzeKachel()) {
     const { e0, n0, e1, n1 } = laserHuelle();
     return [[e0, n0], [e1, n0], [e1, n1], [e0, n1]];
@@ -10389,7 +10396,7 @@ function laserGriffeZeichnen() {
   laserGriffe = ecken.map((p, i) => {
     const m = L.marker(lzZurueck(...p), { keyboard: false, zIndexOffset: 1200, bubblingMouseEvents: false,
       icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
-        html: '<span class="laser-ecke" title="Ecke ziehen: Größe ändern"></span>' }) }).addTo(laserLayer);
+        html: '<span class="laser-ecke" title="Ziehen: Größe ändern"></span>' }) }).addTo(laserLayer);
     const el = m.getElement();
     if (el) el.addEventListener('pointerdown', ev => laserEckeZiehen(ev, i, el));
     return m;
@@ -10400,9 +10407,10 @@ function laserEckeZiehen(ev, i, el) {
   if (laserLaedt) return;
   ev.stopPropagation();
   ev.preventDefault();
-  const rechteck = laserArt === 'rechteck';
-  const vorher = rechteck ? laserUmriss.map(p => p.slice()) : laserSeite;
+  const rechteck = laserArt === 'rechteck', kreis = laserArt === 'kreis';
+  const vorher = rechteck || kreis ? laserUmriss.map(p => p.slice()) : laserSeite;
   const gegen = rechteck ? vorher[(i + 2) % 4] : null;          // bleibt stehen
+  const mitte = kreis ? laserKreisMitte(vorher) : null, radiusVorher = laserRadius;
   map.dragging.disable();
   el.setPointerCapture(ev.pointerId);
   const ziehen = e => {
@@ -10418,6 +10426,13 @@ function laserEckeZiehen(ev, i, el) {
       q[a] = i % 2 === 0 ? [gegen[0], nn] : [ee, gegen[1]];
       q[b] = i % 2 === 0 ? [ee, gegen[1]] : [gegen[0], nn];
       laserUmriss = q;
+    } else if (kreis) {
+      const st = LASER_RADIUS.schritt;
+      laserRadius = Math.max(LASER_RADIUS.min, Math.round(Math.hypot(pe - mitte[0], pn - mitte[1]) / st) * st);
+      laserUmriss = laserKreisPunkte(mitte[0], mitte[1], laserRadius);
+      const regler = $('#laserRadius'), wert = $('#laserRadiusWert');
+      if (regler) { regler.max = String(Math.max(LASER_RADIUS.max, laserRadius)); regler.value = String(laserRadius); }
+      if (wert) wert.textContent = `${laserRadius.toLocaleString('de-DE')} m`;
     } else {
       const { e, n } = laserStelle;
       const roh = 2 * Math.max(Math.abs(pe - e), Math.abs(pn - n));
@@ -10437,11 +10452,12 @@ function laserEckeZiehen(ev, i, el) {
     el.removeEventListener('pointercancel', los);
     map.dragging.enable();
     laserGezogen = Date.now();
-    if (rechteck) {
+    if (rechteck || kreis) {
       // Wie beim Setzen geprüft (laserUmrissSetzen) — passt es nicht, zurück auf vorher
       const n = laserUmrissKacheln(laserUmriss).length;
       if (n > laserWahlMax()) {
         laserUmriss = vorher;
+        laserRadius = radiusVorher;
         laserNeuGewaehlt();
         laserFehler = `Die Fläche berührt ${n} Kacheln — höchstens ${laserWahlMax()} gehen auf einmal.`;
         laserLeiste();
@@ -10688,7 +10704,7 @@ async function laserLaden(auswahl = null) {
   // Nur eine echte Auswahl aus der Limitbox zählt (v126 verlor sonst den Klick als „auswahl“: am Handy passierte nichts)
   if (!auswahl || !Array.isArray(auswahl.umriss)) auswahl = null;
   if (!laserHatWahl() || laserLaedt) return;
-  // „3D“ am Suchergebnis kommt gleich nach dem Start: erst die Landesgrenzen abwarten, sonst greifen die groben Rahmen
+  // Schnell getippt sind die Landesgrenzen noch nicht da: erst abwarten, sonst greifen die groben Rahmen
   if (!laserGrenzen) {
     try { laserGrenzenDa(await laenderGrenzenHolen()); } catch (e) { /* dann eben nach den Rahmen */ }
     if (!laserAn || !laserHatWahl() || laserLaedt) return;
@@ -11354,7 +11370,7 @@ function laserHinweis() {
     : laserUmriss ? 'Ecke ziehen ändert die Größe, Rand ziehen verschiebt. Tipp in die Karte beginnt ein neues.'
     : 'Tippe zwei gegenüberliegende Ecken an.';
   if (laserArt === 'kreis') return laserEntwurf.length ? 'Jetzt den Rand antippen — der Abstand ist der Radius.'
-    : laserUmriss ? 'Kreis am Rand ziehen zum Verschieben, Radius am Regler. Tipp in die Karte beginnt einen neuen.'
+    : laserUmriss ? 'Punkt am Rand oder Regler ziehen ändert den Radius, Kreis ziehen verschiebt. Tipp in die Karte beginnt einen neuen.'
     : 'Erst die Mitte antippen, dann den Rand.';
   if (laserArt === 'polygon') return laserEntwurf.length >= 3 ? `Weitere Ecken antippen — ${MAUS.matches ? 'Doppelklick, Rechtsklick oder ' : ''}Tipp auf den ersten Punkt schließt die Fläche.`
     : laserEntwurf.length ? 'Weitere Ecken antippen.'
