@@ -872,6 +872,10 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   Punkt; beide über `laserAufStelle`, wo es Laserpunkte gibt). Seit 24.12.2026 öffnet das nur die Tafel mit dem Kreis
   um die Stelle, geladen wird erst mit „In 3D ansehen“ (so gewünscht) — `laserLaden()` dort nicht wieder anhängen.
   Der Radius lässt sich auch an vier Griffen am Kreis ziehen (`laserEckeZiehen`, wie Rechteck und Rahmen).
+  **Polygon** (v200): jede Ecke ist ein Griff; ab der dritten Ecke ist `laserUmriss` eine Kopie von `laserEntwurf`
+  (`laserPolygonOffen`), 3D geht dann ohne Schließen. Beim Zeichnen ist die Fläche nicht ziehbar, Tipps darin setzen Ecken.
+  **Auswahl außerhalb des Bilds** (`laserWeg`, bei `moveend`): statt „In 3D ansehen“ steht „Zur Auswahl“ / „Hier neu wählen“,
+  bei Kacheln, die nur zum Teil weit weg liegen, „Nur die hier“.
   `laser.js` legt alles alle 1 m (Ausschnitt > 300 m: 2 m) per `bodenHoehe` auf den Laserboden, ohne
   Tiefentest (sichtbar unter Bäumen); ohne Boden im Umkreis von 32 m setzt die Linie aus. Schalter unter
   „Auflagen“ in der Tafel. Kleine Schilder, die ein großes berühren, treten über alle Gruppen zurück (`bild`).

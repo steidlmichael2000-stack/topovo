@@ -483,7 +483,7 @@ const HILFE = {
     {
       titel: 'Rahmen, Rechteck, Polygon, Kreis, Kacheln',
       text: 'Wie der Ausschnitt entsteht: ein Quadrat um die getippte Stelle, zwei Ecken, beliebig viele ' +
-        'Ecken, ein Kreis (die Punkte am Rand ändern den Radius) oder ganze Kacheln zu 1 × 1 km — dort nimmt ein Tipp die Kachel dazu oder wieder heraus. ' +
+        'Ecken (ab der dritten geht 3D, jede lässt sich ziehen), ein Kreis (die Punkte am Rand ändern den Radius) oder ganze Kacheln zu 1 × 1 km — dort nimmt ein Tipp die Kachel dazu oder wieder heraus. ' +
         `In 3D gehen höchstens ${LASER_KACHELN_MAX} Kacheln, offline speichern geht auch mit mehr.`,
       ziel: () => { const k = tourSichtbar('#bottom [data-laser-art]'); return k && k.parentElement; }
     },

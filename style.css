@@ -2568,9 +2568,12 @@ body { font-variant-numeric: tabular-nums; }
   display: grid; place-items: center; width: 34px; height: 34px; cursor: nwse-resize; touch-action: none;
 }
 .laser-ecke::after {
-  content: ''; width: 14px; height: 14px; border-radius: 50%;
-  background: #fff; border: 2.5px solid var(--accent); box-shadow: 0 1px 4px rgba(0, 0, 0, .45);
+  content: ''; box-sizing: border-box; width: 12px; height: 12px; border-radius: 50%;
+  background: #fff; border: 2px solid var(--accent); box-shadow: 0 1px 3px rgba(0, 0, 0, .4);
 }
+.laser-ecke.ist-frei { cursor: grab; }
+/* Offenes Polygon: die erste Ecke ist gefüllt, ein Tipp darauf schließt */
+.laser-ecke.ist-erste::after { background: var(--accent); border-color: #fff; }
 #laserLadenBtn:disabled { background: var(--panel-2); color: var(--muted-2); }
 /* Offline speichern (11.11.2026): Fortschritt unter den Knöpfen, darunter der
    Abschnitt „Auf dem Gerät“ mit je Kachel Name (Tipp zeigt sie), Größe, × */

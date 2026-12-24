@@ -9715,6 +9715,8 @@ function laserStart() {
   if (!laserRasterLayer) laserRasterLayer = L.layerGroup().addTo(map);
   if (!laserLayer) laserLayer = L.layerGroup().addTo(map);
   map.on('moveend', laserRasterZeichnen);
+  map.on('moveend', laserSichtPruefen);
+  laserWeg = null;
   map.attributionControl.addAttribution(LASER_ATTR);
   laserRasterZeichnen();
   laserLeiste();
@@ -9745,6 +9747,7 @@ function laserEnde(zeigen = true) {
   laserEntwurfZeichnen();
   map.off('mousemove', laserEntwurfMaus);
   map.off('moveend', laserRasterZeichnen);
+  map.off('moveend', laserSichtPruefen);
   map.attributionControl.removeAttribution(LASER_ATTR);
   if (laserLayer) laserLayer.clearLayers();
   if (laserRasterLayer) laserRasterLayer.clearLayers();
@@ -10292,7 +10295,12 @@ function laserAufStelle(lat, lon, text) {
   laserZiel = { e, n, text };
   laserStelle = { e, n };
   laserUmriss = laserKreisPunkte(e, n, laserRadius);
-  laserNeuGewaehlt();
+  laserNeuGewaehlt(false);         // die Karte steht noch woanders, gleich fährt sie hin
+  laserZeigen();
+}
+
+/** Die Karte auf die Auswahl stellen. */
+function laserZeigen() {
   const { e0, n0, e1, n1 } = laserHuelle();
   // Am Handy verdeckt die Tafel die untere Kartenhälfte: der Kreis gehört in den freien Teil darüber
   // (ab 1010 px rechnet kartePassen die Spalte selbst ein)
@@ -10301,6 +10309,40 @@ function laserAufStelle(lat, lon, text) {
   if (map.getSize().y - oben - unten < 120) oben = unten = 30;      // quer bleibt darüber kein Platz
   kartePassen(L.latLngBounds(laserEcken(e0, n0, e1, n1)), { maxZoom: 17, paddingTopLeft: [30, oben], paddingBottomRight: [30, unten] });
 }
+
+/* Auswahl außerhalb des Bilds (25.12.2026 gewünscht): Wer nach dem Ansehen woandershin fährt, merkt nicht, dass
+ * noch die alte Stelle gewählt ist — „In 3D ansehen“ öffnete die. laserWeg ist dann { alles, m, kacheln }:
+ * alles = nichts davon im Bild, m = Entfernung von der Bildmitte, kacheln = die nicht sichtbaren (Art „Kacheln“).
+ * Gerechnet wird nur bei moveend und neuer Wahl. Am Handy zählt nur der Teil über der Tafel (quer die ganze Karte). */
+let laserWeg = null;
+function laserWegRechnen() {
+  if (!laserHatWahl() || laserEntwurf.length) return null;       // beim Zeichnen darf man weiterschieben
+  const g = map.getSize(), links = seitenBreite();
+  const tafel = SEITENLEISTE.matches ? g.y : $('#bottom').getBoundingClientRect().top - map.getContainer().getBoundingClientRect().top;
+  const unten = tafel > 200 ? Math.min(g.y, tafel) : g.y;
+  const imBild = pts => {
+    const ps = pts.map(([e, n]) => map.latLngToContainerPoint(lzZurueck(e, n))), xs = ps.map(p => p.x), ys = ps.map(p => p.y);
+    return Math.max(...xs) > links && Math.min(...xs) < g.x && Math.max(...ys) > 0 && Math.min(...ys) < unten;
+  };
+  const { e0, n0, e1, n1 } = laserHuelle();
+  const kacheln = laserArt !== 'kacheln' ? [] : [...laserWahl].filter(k => {
+    const [e, n] = k.split('_').map(v => Number(v) * 1000);
+    return !imBild([[e, n], [e + 1000, n], [e + 1000, n + 1000], [e, n + 1000]]);
+  });
+  const alles = laserArt === 'kacheln' ? kacheln.length === laserWahl.size
+    : !imBild(laserUmrissArt() ? laserUmriss : [[e0, n0], [e1, n0], [e1, n1], [e0, n1]]);
+  if (!alles && !kacheln.length) return null;
+  const m = map.distance(map.containerPointToLatLng([(links + g.x) / 2, unten / 2]), lzZurueck((e0 + e1) / 2, (n0 + n1) / 2));
+  return { alles, m, kacheln };
+}
+function laserSichtPruefen() {
+  if (!laserAn || laserLaedt) return;
+  const neu = laserWegRechnen();
+  if (JSON.stringify(neu) === JSON.stringify(laserWeg)) return;
+  laserWeg = neu;
+  laserLeiste();
+}
+const laserWegText = m => m < 1000 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toLocaleString('de-DE', { maximumFractionDigits: m < 10000 ? 1 : 0 })} km`;
 
 /** Die Kacheln der Wahl: beim Rahmen die, die er berührt (eine bis vier). */
 function laserKacheln() {
@@ -10376,9 +10418,15 @@ function laserRahmenZeichnen() {
 /* ---- Ecken greifen (03.12.2026, so gewünscht) ----
  * Rechteck: die gegriffene Ecke folgt, die gegenüberliegende bleibt stehen. Rahmen: bleibt ein Quadrat um seine
  * Mitte, die Ecke stellt die Seitenlänge (in den Stufen des Reglers, LASER_SEITE). Kreis (24.12.2026 gewünscht): vier
- * Griffe am Rand stellen den Radius, die Mitte bleibt. Polygon nicht — dort gibt es Ecken. Die Griffe liegen über dem Rahmen, der Rahmen selbst verschiebt weiter. */
+ * Griffe am Rand stellen den Radius, die Mitte bleibt. Polygon (25.12.2026 gewünscht): jede Ecke für sich, auch schon ab
+ * der dritten, solange es noch offen ist (laserPolygonOffen) — dann schließt ein Tipp auf die erste. Die Griffe liegen über dem Rahmen, der Rahmen selbst verschiebt weiter. */
 let laserGriffe = [];
+/** Ein Polygon, das schon eine Fläche ist (ab drei Ecken), aber noch weitere Ecken bekommt: laserUmriss ist dann
+ *  eine Kopie von laserEntwurf, 3D und Speichern gehen schon. */
+const laserPolygonOffen = () => laserArt === 'polygon' && laserEntwurf.length >= 3;
 function laserGriffEcken() {
+  // Mit ein, zwei neuen Ecken liegt noch das alte Polygon da — ohne Griffe, sie fingen sonst die Tipps ab
+  if (laserArt === 'polygon') return laserUmriss && (!laserEntwurf.length || laserPolygonOffen()) ? laserUmriss : null;
   if (laserArt === 'rechteck' && laserUmriss && laserUmriss.length === 4) return laserUmriss;
   if (laserArt === 'kreis' && laserUmriss) return [0, 1, 2, 3].map(i => laserUmriss[i * LASER_KREIS_ECKEN / 4]);
   if (laserArt === 'rahmen' && laserStelle && !laserGanzeKachel()) {
@@ -10391,29 +10439,41 @@ function laserGriffEcken() {
 function laserGriffeZeichnen() {
   const ecken = laserGriffEcken();
   if (!ecken || laserLaedt) { for (const g of laserGriffe) laserLayer.removeLayer(g); laserGriffe = []; return; }
-  if (laserGriffe.length === 4) { ecken.forEach((p, i) => laserGriffe[i].setLatLng(lzZurueck(...p))); return; }
+  const polygon = laserArt === 'polygon';
+  // Solange das Polygon offen ist, ist die erste Ecke gefüllt: ein Tipp darauf schließt
+  const erste = () => {
+    const el = polygon && laserGriffe[0] && laserGriffe[0].getElement();
+    if (!el) return;
+    el.firstElementChild.classList.toggle('ist-erste', laserPolygonOffen());
+    el.firstElementChild.title = laserPolygonOffen() ? 'Tipp: Fläche schließen · Ziehen: Ecke verschieben' : 'Ziehen: Ecke verschieben';
+  };
+  if (laserGriffe.length === ecken.length) { ecken.forEach((p, i) => laserGriffe[i].setLatLng(lzZurueck(...p))); erste(); return; }
   for (const g of laserGriffe) laserLayer.removeLayer(g);
   laserGriffe = ecken.map((p, i) => {
     const m = L.marker(lzZurueck(...p), { keyboard: false, zIndexOffset: 1200, bubblingMouseEvents: false,
       icon: L.divIcon({ className: '', iconSize: [34, 34], iconAnchor: [17, 17],
-        html: '<span class="laser-ecke" title="Ziehen: Größe ändern"></span>' }) }).addTo(laserLayer);
+        html: `<span class="laser-ecke${polygon ? ' ist-frei' : ''}" title="Ziehen: ${polygon ? 'Ecke verschieben' : 'Größe ändern'}"></span>` }) }).addTo(laserLayer);
     const el = m.getElement();
     if (el) el.addEventListener('pointerdown', ev => laserEckeZiehen(ev, i, el));
     return m;
   });
+  erste();
 }
 
 function laserEckeZiehen(ev, i, el) {
   if (laserLaedt) return;
   ev.stopPropagation();
   ev.preventDefault();
-  const rechteck = laserArt === 'rechteck', kreis = laserArt === 'kreis';
-  const vorher = rechteck || kreis ? laserUmriss.map(p => p.slice()) : laserSeite;
+  const rechteck = laserArt === 'rechteck', kreis = laserArt === 'kreis', polygon = laserArt === 'polygon';
+  const vorher = rechteck || kreis || polygon ? laserUmriss.map(p => p.slice()) : laserSeite;
   const gegen = rechteck ? vorher[(i + 2) % 4] : null;          // bleibt stehen
   const mitte = kreis ? laserKreisMitte(vorher) : null, radiusVorher = laserRadius;
   map.dragging.disable();
   el.setPointerCapture(ev.pointerId);
+  let bewegt = !polygon;      // Polygon: erst ab 5 px, ein Tipp auf die Ecke verschiebt sie nicht
   const ziehen = e => {
+    if (!bewegt && Math.hypot(e.clientX - ev.clientX, e.clientY - ev.clientY) < 5) return;
+    bewegt = true;
     const [pe, pn] = lzHin(...(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng(e)));
     if (rechteck) {
       // Mindestens 5 m je Seite, sonst kippt das Rechteck um die feste Ecke
@@ -10433,6 +10493,8 @@ function laserEckeZiehen(ev, i, el) {
       const regler = $('#laserRadius'), wert = $('#laserRadiusWert');
       if (regler) { regler.max = String(Math.max(LASER_RADIUS.max, laserRadius)); regler.value = String(laserRadius); }
       if (wert) wert.textContent = `${laserRadius.toLocaleString('de-DE')} m`;
+    } else if (polygon) {
+      laserPolygonEcken(vorher.map((p, j) => j === i ? [pe, pn] : p));
     } else {
       const { e, n } = laserStelle;
       const roh = 2 * Math.max(Math.abs(pe - e), Math.abs(pn - n));
@@ -10451,12 +10513,23 @@ function laserEckeZiehen(ev, i, el) {
     el.removeEventListener('pointerup', los);
     el.removeEventListener('pointercancel', los);
     map.dragging.enable();
-    laserGezogen = Date.now();
-    if (rechteck || kreis) {
+    laserGezogen = Date.now();       // der Klick danach kommt auch bei der Karte an und setzte sonst eine Ecke
+    if (!bewegt) {
+      if (i === 0 && laserPolygonOffen()) laserUmrissSetzen(laserEntwurf);
+      return;
+    }
+    if (polygon && laserUmrissFlaeche(laserUmriss) < 100) {
+      laserPolygonEcken(vorher);
+      laserNeuGewaehlt();
+      laserFehler = 'Die Fläche ist zu klein.';
+      laserLeiste();
+      return;
+    }
+    if (rechteck || kreis || polygon) {
       // Wie beim Setzen geprüft (laserUmrissSetzen) — passt es nicht, zurück auf vorher
       const n = laserUmrissKacheln(laserUmriss).length;
       if (n > laserWahlMax()) {
-        laserUmriss = vorher;
+        if (polygon) laserPolygonEcken(vorher); else laserUmriss = vorher;
         laserRadius = radiusVorher;
         laserNeuGewaehlt();
         laserFehler = `Die Fläche berührt ${n} Kacheln — höchstens ${laserWahlMax()} gehen auf einmal.`;
@@ -10471,6 +10544,14 @@ function laserEckeZiehen(ev, i, el) {
   el.addEventListener('pointercancel', los);
 }
 
+/** Neue Ecken fürs Polygon; ist es noch offen, laufen die des Entwurfs mit. */
+function laserPolygonEcken(pts) {
+  laserUmriss = pts.map(p => p.slice());
+  if (!laserPolygonOffen()) return;
+  laserEntwurf = pts.map(p => p.slice());
+  laserEntwurfZeichnen();
+}
+
 /* Den Rahmen ziehen: am Pfad selbst greifen, solange gezogen wird, steht die
  * Karte. Über die Pointer-Ereignisse des Pfads, damit es mit Maus und Finger
  * gleich geht; die Lage rechnet Leaflet samt Drehung (mouseEventToLatLng). */
@@ -10478,7 +10559,7 @@ function laserZiehenBinden() {
   const pfad = laserRahmen.getElement();
   if (!pfad) return;
   pfad.addEventListener('pointerdown', ev => {
-    if (laserLaedt) return;
+    if (laserLaedt || laserEntwurf.length) return;      // beim Zeichnen gehört der Tipp in die Fläche der Karte (nächste Ecke)
     ev.stopPropagation();
     ev.preventDefault();
     const start = lzHin(...(ll => [ll.lat, ll.lng])(map.mouseEventToLatLng(ev)));
@@ -10535,8 +10616,9 @@ function laserGroessenHolen() {
 }
 
 /** Nach Tippen, Ziehen oder neuer Größe: Rahmen, Raster, Größen, Leiste. */
-function laserNeuGewaehlt() {
+function laserNeuGewaehlt(sicht = true) {
   laserFehler = '';
+  laserWeg = sicht ? laserWegRechnen() : null;
   if (!laserSpeichert) laserSpeicherMeldung = '';
   laserRahmenZeichnen();
   laserRasterZeichnen();
@@ -10602,9 +10684,18 @@ function laserEckeTipp(ll) {
     const p0 = map.latLngToContainerPoint(lzZurueck(...laserEntwurf[0])), p = map.latLngToContainerPoint(ll);
     if (p0.distanceTo(p) < 16) { laserUmrissSetzen(laserEntwurf); return; }
   }
-  laserEntwurf.push([e, n]);
+  // Schon beim Setzen geprüft: eine Ecke zu weit weg kommt nicht dazu, die übrigen bleiben
+  const ecken = [...laserEntwurf, [e, n]], zahl = laserUmrissKacheln(ecken).length;
+  if (zahl > laserWahlMax()) {
+    laserFehler = `Mit dieser Ecke berührt die Fläche ${zahl} Kacheln — höchstens ${laserWahlMax()} gehen auf einmal.`;
+    laserLeiste();
+    return;
+  }
+  laserEntwurf = ecken;
+  // Ab der dritten Ecke gilt die Fläche schon (25.12.2026 gewünscht): „In 3D ansehen“ geht, ohne sie zu schließen
+  if (laserPolygonOffen()) laserUmriss = laserUmrissFlaeche(ecken) < 100 ? null : ecken.map(p => p.slice());
   laserEntwurfZeichnen();
-  laserLeiste();
+  laserNeuGewaehlt();
 }
 
 /* Polygon schließen am PC auch mit Doppelklick oder Rechtsklick (11.11.2026
@@ -10688,9 +10779,10 @@ function laserEntwurfZeichnen(ev) {
       }
     }
   } else {
-    L.polyline(lls, stil).addTo(laserEntwurfLayer);
+    if (!laserPolygonOffen() || !laserUmriss) L.polyline(lls, stil).addTo(laserEntwurfLayer);
     if (zeiger) L.polyline([lls[lls.length - 1], zeiger, ...(lls.length >= 2 ? [lls[0]] : [])], { ...stil, dashArray: '5 5', weight: 2 }).addTo(laserEntwurfLayer);
   }
+  if (laserPolygonOffen() && laserUmriss) return;       // Fläche und Ecken zeichnet schon laserRahmenZeichnen
   lls.forEach((ll, i) => L.circleMarker(ll, { radius: i === 0 && laserArt === 'polygon' && lls.length >= 3 ? 7 : 4.5, color: '#fff', weight: 2,
     fillColor: farbe, fillOpacity: 1, interactive: false }).addTo(laserEntwurfLayer));
 }
@@ -11372,9 +11464,9 @@ function laserHinweis() {
   if (laserArt === 'kreis') return laserEntwurf.length ? 'Jetzt den Rand antippen — der Abstand ist der Radius.'
     : laserUmriss ? 'Punkt am Rand oder Regler ziehen ändert den Radius, Kreis ziehen verschiebt. Tipp in die Karte beginnt einen neuen.'
     : 'Erst die Mitte antippen, dann den Rand.';
-  if (laserArt === 'polygon') return laserEntwurf.length >= 3 ? `Weitere Ecken antippen — ${MAUS.matches ? 'Doppelklick, Rechtsklick oder ' : ''}Tipp auf den ersten Punkt schließt die Fläche.`
+  if (laserArt === 'polygon') return laserEntwurf.length >= 3 ? `Weitere Ecken antippen oder gleich ansehen. Ecken lassen sich ziehen, ${maus ? 'Doppelklick, Rechtsklick oder ' : ''}Tipp auf die erste schließt die Fläche.`
     : laserEntwurf.length ? 'Weitere Ecken antippen.'
-    : laserUmriss ? 'Polygon am Rand ziehen zum Verschieben. Tipp in die Karte beginnt ein neues.'
+    : laserUmriss ? 'Ecke ziehen ändert die Form, Fläche ziehen verschiebt. Tipp in die Karte beginnt ein neues.'
     : 'Tippe die Ecken der Fläche nacheinander an.';
   if (!laserStelle) return 'Auf die Karte tippen.';
   return laserGanzeKachel() ? 'Ganze Kachel 1 × 1 km. Tipp in eine andere Kachel oder Rahmen ziehen wechselt sie.'
@@ -11386,11 +11478,17 @@ function laserLeiste() {
   const b = $('#bottom');
   b.dataset.art = 'profil';        // ab 1010 px in der Leiste links unter der Suche (wie Profil und Mappe)
   b.hidden = false;
-  const L_ = laserLaedt, wahl = laserHatWahl();
+  // Eine neue Fläche ist angefangen: die alte liegt noch da, 3D und Speichern meinen sie aber nicht mehr
+  const angefangen = laserEntwurf.length > 0 && !laserPolygonOffen();
+  const L_ = laserLaedt, wahl = laserHatWahl() && !angefangen;
+  const weg = !L_ && wahl && laserWeg && laserWeg.alles ? laserWeg : null;
   const { anteil, text: stufe } = L_ ? laserStand(L_) : { anteil: 0, text: '' };
   const ks = wahl ? laserKacheln() : [];
   const keine = !wahl || ks.every(k => laserGroessen.get(k) === 0 && !laserGeraet.has(k));
   const zuViele = ks.length > LASER_KACHELN_MAX || laserZuWeit(ks.filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k)));
+  // Kacheln zu weit auseinander, weil woanders noch welche gewählt sind: die nicht sichtbaren abwählen
+  const hier = !L_ && wahl && !weg && laserWeg ? ks.filter(k => !laserWeg.kacheln.includes(k)) : [];
+  const fern = zuViele && hier.length && hier.length <= LASER_KACHELN_MAX && !laserZuWeit(hier) ? laserWeg.kacheln : null;
   // Speichern: was noch nicht auf dem Gerät liegt und es geben kann
   const zuSpeichern = ks.filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0 && !laserErsatzKachel(k));
   // Ersatzwolke (BW, Sachsen): nichts zum Speichern — der Knopf stand sonst als „Gespeichert“ da (03.12.2026)
@@ -11399,21 +11497,26 @@ function laserLeiste() {
   const inhalt = `
     <div class="seg seg-drei seg-ik-oben" role="group" aria-label="Auswahl">${LASER_ARTEN.map(([art, name]) =>
       `<button type="button" class="seg-btn${laserArt === art ? ' is-on' : ''}" data-laser-art="${art}" data-ik="${art}" aria-pressed="${laserArt === art}"${aus}>${name}</button>`).join('')}</div>
-    ${wahl ? `<p class="bb-sub" id="laserKosten" style="margin-top:9px">${esc(laserKosten())}</p>` : ''}
-    ${laserArt === 'rahmen' ? `<label class="slider-row" for="laserSeite" style="margin-top:6px">Größe
+    ${wahl && !weg ? `<p class="bb-sub" id="laserKosten" style="margin-top:9px">${esc(laserKosten())}</p>` : ''}
+    ${laserArt === 'rahmen' && !weg ? `<label class="slider-row" for="laserSeite" style="margin-top:6px">Größe
       <input id="laserSeite" type="range" min="${LASER_SEITE.min}" max="${LASER_SEITE.max}" step="${LASER_SEITE.schritt}" value="${laserSeite}"${aus}>
       <span id="laserSeiteWert" class="slider-val">${laserSeiteText()}</span>
     </label>` : ''}
-    ${laserArt === 'kreis' && laserUmriss ? `<label class="slider-row" for="laserRadius" style="margin-top:6px">Radius
+    ${laserArt === 'kreis' && laserUmriss && !weg && !angefangen ? `<label class="slider-row" for="laserRadius" style="margin-top:6px">Radius
       <input id="laserRadius" type="range" min="${LASER_RADIUS.min}" max="${Math.max(LASER_RADIUS.max, laserRadius)}" step="${LASER_RADIUS.schritt}" value="${laserRadius}"${aus}>
       <span id="laserRadiusWert" class="slider-val">${laserRadius.toLocaleString('de-DE')} m</span>
     </label>` : ''}
     ${L_ ? `<div class="laser-lade${anteil == null ? ' unbestimmt' : ''}"><div class="laser-lade-balken" id="laserLadeBalken"${anteil == null ? '' : ` style="width:${Math.round(anteil * 100)}%"`}></div></div>
       <p class="bb-note plain" id="laserLadeText">${esc(stufe)}</p>` : ''}
     ${laserFehler ? `<p class="bb-note">${esc(laserFehler)}</p>` : ''}
-    ${!L_ && !laserFehler ? `<p class="bb-note plain">${esc(laserHinweis())}</p>` : ''}
+    ${weg ? `<p class="bb-note" id="laserWegText">Die Auswahl liegt nicht hier, sondern ${laserWegText(weg.m)} entfernt.</p>`
+      : fern ? `<p class="bb-note" id="laserWegText">${fern.length === 1 ? 'Eine gewählte Kachel liegt' : `${fern.length} gewählte Kacheln liegen`} außerhalb des Bilds, zu weit weg für 3D.</p>`
+      : !L_ && !laserFehler ? `<p class="bb-note plain">${esc(laserHinweis())}</p>` : ''}
     <div class="bb-actions">${L_ ? '<button type="button" id="laserAbbrechenBtn">Abbrechen</button>'
-      : `<button type="button" id="laserLadenBtn" class="maps" data-ik="wuerfel"${keine || zuViele ? ' disabled' : ''}>In 3D ansehen</button>
+      : weg ? `<button type="button" id="laserHinBtn" data-ik="pin">Zur Auswahl</button>
+        <button type="button" id="laserHierBtn" class="maps" data-ik="neu">Hier neu wählen</button>`
+      : `${fern ? '<button type="button" id="laserFernBtn" class="maps" data-ik="kacheln">Nur die hier</button>'
+        : `<button type="button" id="laserLadenBtn" class="maps" data-ik="wuerfel"${keine || zuViele ? ' disabled' : ''}>In 3D ansehen</button>`}
         ${ersatz ? '' : `<button type="button" id="laserSpeichernBtn" data-ik="laden"${!wahl || keine || !zuSpeichern.length || laserSpeichert || laserGeraetFehler ? ' disabled' : ''}>${
           wahl && !keine && !zuSpeichern.length ? 'Gespeichert' : 'Offline speichern'}</button>`}`}</div>
     ${laserSpeicherTeil()}
@@ -11469,7 +11572,18 @@ function laserLeiste() {
     radiusRegler.addEventListener('change', () => { kreisNeu(); laserUmrissSetzen(laserUmriss); });
   }
   const laden = $('#laserLadenBtn');
-  if (laden) laden.addEventListener('click', () => laserLaden());   // nicht direkt: das Klick-Ereignis landete sonst in auswahl
+  if (laden) laden.addEventListener('click', () => {
+    if (laserPolygonOffen()) laserUmrissSetzen(laserEntwurf);      // noch offen: mit den Ecken bis hier schließen
+    laserLaden();
+  });   // nicht direkt: das Klick-Ereignis landete sonst in auswahl
+  const hin = $('#laserHinBtn'), hierNeu = $('#laserHierBtn'), fernWeg = $('#laserFernBtn');
+  if (hin) hin.addEventListener('click', laserZeigen);
+  if (hierNeu) hierNeu.addEventListener('click', () => {
+    laserWahl.clear();
+    laserStelle = null; laserUmriss = null; laserZiel = null;
+    laserNeuGewaehlt();
+  });
+  if (fernWeg) fernWeg.addEventListener('click', () => { fern.forEach(k => laserWahl.delete(k)); laserNeuGewaehlt(); });
   const speichernBtn = $('#laserSpeichernBtn');
   if (speichernBtn) speichernBtn.addEventListener('click', laserSpeichern);
   laserGeraetBinden(b);
