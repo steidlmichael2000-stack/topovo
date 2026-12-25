@@ -952,6 +952,11 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   NHN-Höhe als Bessel-Ellipsoidhöhe und rechnet DB_REF → WGS84. `dbrefEllAufschlag` (app.js) gibt den Aufschlag je Punkt,
   `kmlBauen` zieht ihn je Datei ab, wenn der Median Höhe − Aufschlag − Laserboden innerhalb ±3 m liegt (Hinweis im Viewer).
   Echte ETRS89-Ellipsoidhöhen (+ Geoid ~48 m) erkennt das nicht.
+- **Schlagschatten und Preset Relief** (v201, 25.12.2026): `SONNE_GLSL` + `schattenRechnen()` in laser.js. Ein Durchgang über das
+  Bodenraster je Sonnenstand (20–70 ms bei 1,4 Mio. Zellen am PC), Textur mit Schattentiefe am Boden und Obergrenze des Schattens —
+  damit gilt sie auch für Punkte, Bäume und Häuser. Werfer: Boden und was zu sehen ist; Leitungen/Einzelpunkte nicht.
+  Schalter „Schlagschatten“ mit Sonnenrichtung und -höhe unter Licht. Nur mit Bodenraster (nicht PW-Viewer).
+  Vorschaubilder der Presets: `icons/presets/*.webp` (276 × 162, Kacheln 613/614_5478), feste Bilder.
 - **Preset Realismus** (30.11.2026, so gewünscht): Schatten 35 %, Kanten 15 %, Verdeckung an (vorher alles aus — wirkte flach).
   Mit Dach „Luftbild“ sind die Wände deckend (Putzton) und die Gebäude gehen **vor** `EDL_FS` ins Bild der Punkte
   (`gebZielMat`, Define `IM_ZIEL` ohne Sampler `tiefe` — sonst Rückkopplung mit dem eigenen Ziel), damit Kanten und

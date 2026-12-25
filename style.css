@@ -2764,6 +2764,11 @@ body { font-variant-numeric: tabular-nums; }
 .lz-tafel .lz-stil { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
 .lz-stil .seg-btn { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 9px 4px 8px; font-size: .78rem; line-height: 1.15; }
 .lz-stil [data-ik]::before, .lz-stil .seg-btn::before { width: 19px; height: 19px; margin: 0; }
+/* Mit Vorschaubild (Topovo): drei je Reihe, Bild bis an die Kanten des Knopfs, Name darunter */
+.lz-stil.mit-bild { display: grid; grid-template-columns: repeat(3, 1fr); }
+.lz-stil.mit-bild .seg-btn { justify-content: flex-end; gap: 0; padding: 0 0 6px; overflow: hidden; }
+.lz-stil.mit-bild .seg-btn::before { display: none; }
+.lz-stil.mit-bild img { display: block; width: 100%; height: 50px; margin-bottom: 6px; object-fit: cover; }
 /* Punkte | Gelände ganz oben: Abstand zum Rand der Tafel wie seitlich */
 .lz-tafel .lz-darstellung { margin: 0; }
 .lz-tafel .lz-darstellung .pal-label { margin-top: 0; }

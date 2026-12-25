@@ -83,6 +83,27 @@ function lizenzTextSetzen(el, text) {
 
 const zahl = (v, s = 2) =>v.toLocaleString('de-DE', { minimumFractionDigits: s, maximumFractionDigits: s });
 
+/* Schlagschatten (25.12.2026 gewünscht, nach einem Reel mit tief stehender Sonne über dem Bodenrelief):
+ * schTex deckt das Bodenraster ab (schattenRechnen). r = wie tief der Boden im Schatten liegt (m, negativ = Sonne),
+ * g = Obergrenze des Schattens (z): alles darunter liegt im Schatten, auch Punkte, Bäume und Häuser.
+ * Das Licht ist auf ebenen Boden bezogen — sonst würde bei tiefer Sonne alles dunkel. Sonne warm, Schatten kühl. */
+const SONNE_GLSL = `
+  uniform sampler2D schTex;
+  uniform float schAn, schHell;
+  uniform vec4 schMass;
+  float schattenBoden(vec2 p) { return smoothstep(0.03, 0.4, texture2D(schTex, (p - schMass.xy) / schMass.zw).r); }
+  float schattenObjekt(vec3 p) {
+    vec2 uvS = (p.xy - schMass.xy) / schMass.zw;
+    if (any(lessThan(uvS, vec2(0.0))) || any(greaterThan(uvS, vec2(1.0)))) return 0.0;
+    vec2 t = texture2D(schTex, uvS).rg;
+    // Unter dem Boden (Sockel) kein Schatten
+    return p.z < t.g - t.r - 0.6 ? 0.0 : smoothstep(0.25, 0.9, t.g - p.z);
+  }
+  vec3 sonnenLicht(vec3 nor, vec3 sonne, float schatten) {
+    float d = max(dot(nor, sonne), 0.0) / sonne.z * (1.0 - schatten);
+    float himmel = 0.1 + 0.18 * max(dot(nor, normalize(vec3(-sonne.xy, 1.2))), 0.0);
+    return schHell * (himmel * vec3(0.78, 0.92, 1.25) + 0.95 * (1.0 - exp(-0.85 * d)) * vec3(1.06, 0.99, 0.86));
+  }`;
 const PUNKT_VS = `
   attribute vec3 farbe, normale;
   attribute float klasse;
@@ -96,13 +117,15 @@ const PUNKT_VS = `
   uniform vec3 katFarbe;
   varying vec3 vFarbe;
   varying float vMvZ, vWeltR;
+  ${SONNE_GLSL}
   void main() {
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
     gl_Position = projectionMatrix * mv;
     vMvZ = mv.z;
     // Schummerung wie beim Relief: Licht von Nordwesten, 45° hoch
     float hell = 0.25 + 0.95 * max(dot(normalize(normale), lichtRichtung), 0.0);
-    vFarbe = min(farbe * mix(1.0, hell, licht), vec3(1.0));
+    vec3 hellF = schAn > 0.5 ? sonnenLicht(normalize(normale), lichtRichtung, schattenObjekt(position)) : vec3(hell);
+    vFarbe = min(farbe * mix(vec3(1.0), hellF, licht), vec3(1.0));
     /* Kataster (17.11.2026 so gewünscht): die Umringe färben die Punkte darunter, wie das Luftbild.
      * Feinere Mip-Stufe bei dünn stehenden Punkten (katLod), sonst fielen die Linien durch die Lücken. */
     if (katAn > 0.5) {
@@ -208,6 +231,7 @@ const GEL_FS = `
   varying vec3 vNormale;
   varying float vArt, vAus, vZ;
   varying vec2 vXY;
+  ${SONNE_GLSL}
   void main() {
     if (vAus > 0.01) discard;
     if (boxModus > 0) {
@@ -225,8 +249,9 @@ const GEL_FS = `
       f = t < 0.5 ? mix(neig0, neig1, t * 2.0) : mix(neig1, neig2, t * 2.0 - 1.0);
     }
     // Aufgefüllt (kein Bodenpunkt in der Nähe: unter Häusern, dichtem Wald) etwas dunkler
-    if (modus == 0 || modus == 3) f *= mix(1.0, 0.72, smoothstep(0.3, 0.7, vArt));
-    vec3 farbeG = min(f * mix(1.0, hell, licht), vec3(1.0));
+    if (modus == 0 || modus == 3) f *= mix(1.0, schAn > 0.5 ? 1.0 : 0.72, smoothstep(0.3, 0.7, vArt));
+    vec3 hellF = schAn > 0.5 ? sonnenLicht(nn, lichtRichtung, schattenBoden(vXY)) : vec3(hell);
+    vec3 farbeG = min(f * mix(vec3(1.0), hellF, licht), vec3(1.0));
     if (katAn > 0.5) farbeG = mix(farbeG, katFarbe, texture2D(katTex, vXY / katSeite + 0.5).a);
     gl_FragColor = vec4(farbeG, 1.0);
   }`;
@@ -343,9 +368,11 @@ const GEB_FS = `
   uniform vec3 boxMitte, boxHalb;
   uniform vec2 boxRot;
   uniform sampler2D umrissTex;
-  uniform float umrissAn, umrissSeite;
+  uniform float umrissAn, umrissSeite, kante, licht, schZelle;
+  uniform vec3 lichtRichtung;
   varying float vHell;
   varying vec3 vLokal;
+  ${SONNE_GLSL}
   #ifdef DACHBILD
   uniform sampler2D bild;
   varying float vDach;
@@ -370,11 +397,15 @@ const GEB_FS = `
     float t = texelFetch(tiefe, ivec2(gl_FragCoord.xy), 0).r;
     if (t < 1.0 && linear(gl_FragCoord.z) > linear(t) + 0.3) discard;
     #endif
+    // Schlagschatten: ein Stück zur Sonne hin nachgesehen, so liegt die sonnige Wand frei und die abgewandte im Schatten
+    vec3 sch = vec3(1.0);
+    if (schAn > 0.5 && kante < 0.5)
+      sch = mix(vec3(1.0), vec3(0.42, 0.47, 0.6), licht * schattenObjekt(vec3(vLokal.xy + normalize(lichtRichtung.xy) * schZelle, vLokal.z)));
     #ifdef DACHBILD
     // Dach deckend in der Farbe des Luftbilds, das Licht nur angedeutet (das Bild hat schon Schatten)
-    if (vDach > 0.5) { gl_FragColor = vec4(texture2D(bild, vUv).rgb * mix(1.0, vHell, 0.35), 1.0); return; }
+    if (vDach > 0.5) { gl_FragColor = vec4(texture2D(bild, vUv).rgb * mix(1.0, vHell, 0.35) * sch, 1.0); return; }
     #endif
-    gl_FragColor = vec4(farbe * vHell, deckung);
+    gl_FragColor = vec4(farbe * vHell * sch, deckung);
   }`;
 /* Streckenachsen der DB InfraGO: der helle Lapis-Ton (wie im Dunkelmodus der
  * App), Ziel der Suche rot wie ein Kartenpin — Orange trägt schon das Messen. */
@@ -603,6 +634,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         <button type="button" class="seg-btn" data-stil="hoehe" data-ik="hoehe" title="Gelände nach Höhe, Höhenlinien, Schatten">Höhe</button>
         <button type="button" class="seg-btn" data-stil="gelaende" data-ik="neigung" title="Geländeanalyse: nur der Boden, nach Neigung gefärbt, mit Höhenlinien">Neigung</button>
         <button type="button" class="seg-btn" data-stil="modell" data-ik="haus" title="Weißes Massenmodell: Gelände, Gebäude und Bäume auf einem Sockel — mit der Auswahl „Kreis“ eine runde Scheibe">Modell</button>
+        <button type="button" class="seg-btn" data-stil="relief" data-ik="sonne" title="Nur der Boden im Schräglicht mit Schlagschatten — Wälle, Gräben und alte Wege treten hervor">Relief</button>
+        <button type="button" class="seg-btn" data-stil="klassen" data-ik="klasse" title="Die reine Laserwolke, nach Klassen gefärbt: Boden, Bewuchs, Gebäude">Klassen</button>
       </div>
       <label class="slider-row lz-oben">Punktgröße
         <input type="range" class="lz-groesse" min="5" max="400" step="5" value="25">
@@ -670,6 +703,17 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         </label>
         <div class="lz-klassen">
           <button type="button" class="seg-btn lz-klasse" data-effekt="verdeckung" data-ik="verdeckung" aria-pressed="false" title="Dunkelt Ecken und Winkel ab (Umgebungsverdeckung)"><span class="lz-name">Verdeckung</span></button>
+          <button type="button" class="seg-btn lz-klasse" data-effekt="schlag" data-ik="sonne" aria-pressed="false" title="Schräglicht: Gelände, Gebäude und Bäume werfen Schatten"><span class="lz-name">Schlag&shy;schatten</span></button>
+        </div>
+        <div class="lz-sonne" hidden>
+          <label class="slider-row">Sonne aus
+            <input type="range" class="lz-sonne-richt" min="0" max="355" step="5" value="315">
+            <span class="slider-val lz-sonne-richt-wert"></span>
+          </label>
+          <label class="slider-row">Sonnenhöhe
+            <input type="range" class="lz-sonne-hoch" min="5" max="70" step="1" value="20">
+            <span class="slider-val lz-sonne-hoch-wert"></span>
+          </label>
         </div>
       </details>
       <details class="sheet-sec lz-aufl-titel" data-abschnitt="boden">
@@ -782,6 +826,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   const gebH2 = $('.lz-geb-titel h2');
   if (gebH2) gebH2.textContent = $('.lz-baeume').hidden ? 'Gebäude' : !info.gebaeude ? 'Bäume' : 'Gebäude und Bäume';
   // Sockel braucht Boden (Drohnenwolken ohne Klassen: keiner)
+  if (!d.gitter) weg('[data-effekt="schlag"], [data-stil="relief"], [data-stil="klassen"]');
   if (!d.klassen.some(([k]) => BODEN.has(k))) weg('.lz-sockel');
   if (!info.gebaeude && !info.achsen && !info.kml && !info.strassen && !info.gipfel && !info.kataster && !info.flurstuecke) weg('.lz-aufl-titel');
   if (!info.exportieren) weg('[data-lz="export"], [data-bereich="export"]');
@@ -845,9 +890,13 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   geo.setAttribute('normale', new THREE.BufferAttribute(normalenDa, 3, true));
   geo.computeBoundingSphere();
   const masken = new Array(32).fill(1);
+  // Schlagschatten (SONNE_GLSL), gefüllt in schattenRechnen; ohne Bodenraster bleibt er aus
+  const schLeer = new THREE.DataTexture(new Uint8Array(4), 1, 1);
+  schLeer.needsUpdate = true;
+  const schU = { schTex: { value: schLeer }, schAn: { value: 0 }, schHell: { value: 1 }, schMass: { value: new THREE.Vector4(0, 0, 1, 1) } };
   const material = new THREE.ShaderMaterial({
     vertexShader: PUNKT_VS, fragmentShader: PUNKT_FS,
-    uniforms: { groesse: { value: 0.25 }, skala: { value: 1 }, masken: { value: masken }, licht: { value: 0.5 },
+    uniforms: { ...schU, groesse: { value: 0.25 }, skala: { value: 1 }, masken: { value: masken }, licht: { value: 0.5 },
       // Was Boden ist, sagt das Land (info.boden) — NRW hat die Klasse 26 statt 23 und 24
       bodenMaske: { value: Array.from({ length: 32 }, (_, k) => (BODEN.has(k) ? 1 : 0)) },
       ortho: { value: 0 }, orthoSkala: { value: 1 }, maxPx: { value: 24 }, bodenAus: { value: 0 },
@@ -911,8 +960,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     umrissU.tex.value = t;
     umrissU.an.value = 1;
   }
+  const schZelle = { value: 1 };
   const gebUniforms = () => ({ tiefe: edl.uniforms.tiefe, nah: edl.uniforms.nah, fern: edl.uniforms.fern,
-    ortho: edl.uniforms.ortho, lichtRichtung: material.uniforms.lichtRichtung,
+    ortho: edl.uniforms.ortho, lichtRichtung: material.uniforms.lichtRichtung, licht: material.uniforms.licht, ...schU, schZelle,
     boxModus: material.uniforms.boxModus, boxMitte: material.uniforms.boxMitte, boxHalb: material.uniforms.boxHalb, boxRot: material.uniforms.boxRot,
     umrissTex: umrissU.tex, umrissAn: umrissU.an, umrissSeite: umrissU.seite });
   const gebFlaecheMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, transparent: true,
@@ -1042,7 +1092,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     rampeTex.needsUpdate = true;
     const gm = new THREE.ShaderMaterial({
       vertexShader: GEL_VS, fragmentShader: GEL_FS,
-      uniforms: { H: { value: hTex }, n: { value: [G.nx, G.ny] }, zelle: { value: G.zelle }, ueber: { value: 1 }, zurueck: { value: 0 },
+      uniforms: { ...schU, H: { value: hTex }, n: { value: [G.nx, G.ny] }, zelle: { value: G.zelle }, ueber: { value: 1 }, zurueck: { value: 0 },
         ursprung: { value: new THREE.Vector2(G.x0, G.y0) }, modus: { value: 0 }, lichtRichtung: material.uniforms.lichtRichtung,
         licht: material.uniforms.licht, grundFarbe: { value: new THREE.Color(0.82, 0.82, 0.82) },
         neig0: { value: NEIG[0] }, neig1: { value: NEIG[1] }, neig2: { value: NEIG[2] },
@@ -1063,6 +1113,91 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const tx = Math.max(0, Math.min(1, fx - x0)), ty = Math.max(0, Math.min(1, fy - y0)), c = y0 * G.nx + x0;
     if (G.art[c] === 2 || G.art[c + 1] === 2 || G.art[c + G.nx] === 2 || G.art[c + G.nx + 1] === 2) return NaN;
     return (G.z[c] * (1 - tx) + G.z[c + 1] * tx) * (1 - ty) + (G.z[c + G.nx] * (1 - tx) + G.z[c + G.nx + 1] * tx) * ty;
+  }
+  /* ---------- Schlagschatten ----------
+   * Von der Sonne weg Zelle für Zelle über das Raster: Obergrenze des Schattens S = max(S, Höhe) der Zelle davor,
+   * abzüglich des Gefälles der Sonnenstrahlen. Ein Durchgang je Sonnenstand (Zelle davor zwischen zweien gemittelt).
+   * Schatten werfen der Boden und alles, was gerade zu sehen ist: Punkte der eingeschalteten Klassen, bei gezeigtem
+   * Gebäudemodell die Gebäudepunkte, bei gezeigten Bäumen der Bewuchs. */
+  let sonneRicht = 315, sonneHoch = 20, schAlt = true, schGrund = null, schObenFuer = '', schOben = null;
+  const SCH_ZELLEN = 1.5e6, SCH_TIEF = -5;
+  function schGrundBauen() {
+    const f = Math.max(1, Math.ceil(Math.sqrt(G.nx * G.ny / SCH_ZELLEN)));
+    const nx = Math.ceil(G.nx / f), ny = Math.ceil(G.ny / f), z = new Float32Array(nx * ny).fill(NaN);
+    for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++) {
+      let s = 0, k = 0;
+      for (let b = y * f; b < Math.min(G.ny, y * f + f); b++) for (let a = x * f; a < Math.min(G.nx, x * f + f); a++) {
+        const c = b * G.nx + a;
+        if (G.art[c] !== 2) { s += G.z[c]; k++; }
+      }
+      if (k) z[y * nx + x] = s / k;
+    }
+    const tex = new THREE.DataTexture(new Uint16Array(nx * ny * 2), nx, ny, THREE.RGFormat, THREE.HalfFloatType);
+    tex.minFilter = tex.magFilter = THREE.LinearFilter;
+    schU.schTex.value = tex;
+    schU.schMass.value.set(G.x0, G.y0, nx * f * G.zelle, ny * f * G.zelle);
+    schZelle.value = f * G.zelle;
+    schGrund = { nx, ny, z, zelle: f * G.zelle, tex, s: new Float32Array(nx * ny) };
+  }
+  /** Oberkante je Zelle: Boden, darauf die sichtbaren Punkte. Einzelne Punkte und Leitungen zählen nicht — sie würfen eine Wand. */
+  function schObenBauen(wirft) {
+    const { nx, ny, z, zelle } = schGrund, oben = Float32Array.from(z, w => (w === w ? w : SCH_TIEF));
+    if (!wirft.some(Boolean)) return oben;
+    const p = new Float32Array(nx * ny).fill(-Infinity);
+    for (let i = 0; i < n; i++) {
+      if (!wirft[d.klasse[i] & 31]) continue;
+      const x = Math.floor((d.xyz[3 * i] - G.x0) / zelle), y = Math.floor((d.xyz[3 * i + 1] - G.y0) / zelle);
+      if (x < 0 || y < 0 || x >= nx || y >= ny) continue;
+      const c = y * nx + x;
+      if (d.xyz[3 * i + 2] > p[c]) p[c] = d.xyz[3 * i + 2];
+    }
+    for (let y = 1; y < ny - 1; y++) for (let x = 1; x < nx - 1; x++) {
+      const c = y * nx + x;
+      if (z[c] !== z[c]) continue;
+      let k = 0, s = 0;
+      for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) {
+        const h = p[c + b * nx + a];
+        if ((a || b) && h > z[c] + 1) { k++; s += h; }
+      }
+      if (p[c] > z[c] + 0.3 && k >= 3) oben[c] = p[c];
+      else if (p[c] === -Infinity && k >= 5) oben[c] = s / k;        // Loch zwischen den Punkten
+    }
+    return oben;
+  }
+  function schattenRechnen() {
+    if (!schGrund) schGrundBauen();
+    const gebDa = !!(geb && geb.gruppe.visible), baumDa = !!(baeume && baeume.gruppe.visible);
+    const wirft = masken.map((an, k) => !BODEN.has(k) && (!!an || (gebDa && k === 6) || (baumDa && BAUM_KLASSEN.has(k))));
+    const fuer = wirft.map(Number).join('');
+    if (fuer !== schObenFuer) { schOben = schObenBauen(wirft); schObenFuer = fuer; schAlt = true; }
+    if (!schAlt) return;
+    schAlt = false;
+    const { nx, ny, z, zelle, tex, s } = schGrund, w = sonneRicht * Math.PI / 180, h = sonneHoch * Math.PI / 180;
+    const sx = Math.sin(w), sy = Math.cos(w);          // zur Sonne: x Ost, y Nord
+    material.uniforms.lichtRichtung.value.set(sx * Math.cos(h), sy * Math.cos(h), Math.sin(h));
+    // Hauptrichtung in Einerschritten (i), quer dazu gemittelt (j); überhöht sind die Schatten entsprechend länger
+    const quer = Math.abs(sy) > Math.abs(sx), haupt = quer ? sy : sx, neben = (quer ? sx : sy) / Math.abs(haupt);
+    const ni = quer ? ny : nx, nj = quer ? nx : ny, si = quer ? nx : 1, sj = quer ? 1 : nx;
+    const vor = haupt > 0 ? 1 : -1, faellt = zelle / Math.abs(haupt) * Math.tan(h) / ueber;
+    const j0 = Math.floor(neben), t = neben - j0, bild16 = tex.image.data, halb16 = THREE.DataUtils.toHalfFloat;
+    for (let m = 0; m < ni; m++) {
+      const i = vor > 0 ? ni - 1 - m : m;
+      for (let j = 0; j < nj; j++) {
+        const c = i * si + j * sj;
+        let q = SCH_TIEF;
+        if (m) {
+          const a = j + j0, b = a + 1, c1 = (i + vor) * si;
+          const qa = a >= 0 && a < nj ? Math.max(s[c1 + a * sj], schOben[c1 + a * sj]) : SCH_TIEF;
+          const qb = b >= 0 && b < nj ? Math.max(s[c1 + b * sj], schOben[c1 + b * sj]) : SCH_TIEF;
+          q = Math.max(SCH_TIEF, qa * (1 - t) + qb * t - faellt);
+        }
+        s[c] = q;
+        const g = z[c];
+        bild16[2 * c] = halb16(g === g ? Math.min(500, Math.max(-2, q - g)) : -2);
+        bild16[2 * c + 1] = halb16(q);
+      }
+    }
+    tex.needsUpdate = true;
   }
   /** Farbe der Fläche nach der Färbung der Punkte. */
   let gelBildTex = null;
@@ -1085,6 +1220,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   }
 
   function faerben() {
+    // Luftbild und eigene Farben sind schon dunkel und haben eigene Schatten
+    schU.schHell.value = faerbung === 'luftbild' || faerbung === 'rgb' ? 1.4 : 1;
     for (let i = 0; i < n; i++) {
       let c;
       if (faerbung === 'luftbild' || faerbung === 'rgb') {
@@ -3456,7 +3593,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   }
   darstKnoepfe.forEach(b => b.addEventListener('click', () => darstellungSetzen(b.dataset.darstellung)));
   /* Effekte, frei kombinierbar */
-  const effekte = { verdeckung: false, kugeln: false, linien: false };
+  const effekte = { verdeckung: false, kugeln: false, linien: false, schlag: false };
   wurzel.querySelectorAll('[data-effekt]').forEach(b => b.addEventListener('click', () => {
     const art = b.dataset.effekt, an = effekte[art] = !effekte[art];
     b.classList.toggle('is-on', an);
@@ -3466,6 +3603,14 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const zusatz = b.querySelector('small');
     if (zusatz) zusatz.textContent = an && art === 'linien' ? hoehenlinienText() : '';
     if (art === 'verdeckung') edl.uniforms.verdeckung.value = an ? 1 : 0;
+    if (art === 'schlag') {
+      schU.schAn.value = an ? 1 : 0;
+      schAlt = true;
+      if (!an) material.uniforms.lichtRichtung.value.set(-0.5, 0.5, Math.SQRT1_2);
+      $('.lz-sonne').hidden = !an;
+      // Ohne Stärke wäre nichts zu sehen
+      if (an && !lichtRegler.disabled && lichtRegler.value < 50) { lichtRegler.value = 70; reglerZeigen(); }
+    }
     if (art === 'kugeln') {
       // Tiefe schreiben nur bei den Kugeln — sonst bleibt die frühe Tiefenprüfung der Grafikkarte an
       material.defines = an ? { KUGELN: '' } : {};
@@ -3473,6 +3618,21 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     }
     neu = true;
   }));
+
+  const richtRegler = $('.lz-sonne-richt'), hochRegler = $('.lz-sonne-hoch');
+  const sonneZeigen = () => {
+    sonneRicht = Number(richtRegler.value); sonneHoch = Number(hochRegler.value);
+    $('.lz-sonne-richt-wert').textContent = ['N', 'NO', 'O', 'SO', 'S', 'SW', 'W', 'NW'][Math.round(sonneRicht / 45) % 8];
+    $('.lz-sonne-hoch-wert').textContent = `${sonneHoch}°`;
+    schAlt = neu = true;
+  };
+  const sonneSetzen = (richt, hoch) => {
+    if (Number.isFinite(richt)) richtRegler.value = String(richt);
+    if (Number.isFinite(hoch)) hochRegler.value = String(hoch);
+    sonneZeigen();
+  };
+  richtRegler.addEventListener('input', sonneZeigen);
+  hochRegler.addEventListener('input', sonneZeigen);
 
   /* ---------- Antippen: Punkt im Bild suchen ----------
    * Ohne Raycaster über alle Punkte der Szene: die sichtbaren Punkte auf den
@@ -4637,6 +4797,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     // Der Drehpunkt geht mit, sonst rutscht das Gelände aus dem Bild
     steuerung.target.z *= k / ueber;
     ueber = k;
+    schAlt = true;
     for (const s of [szene, gebSzene, linienSzene, auflSzene, messSzene]) s.scale.z = k;
     gebSzene.updateMatrixWorld();         // mit Luftbild auf den Dächern wird nur gebFlaeche gezeichnet, nicht die Szene
     if (gelaende) gelaende.material.uniforms.ueber.value = k;
@@ -4714,6 +4875,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     }
     if (!neu) return;
     neu = false;
+    if (effekte.schlag) schattenRechnen();
     tiefeAnpassen();
     nordSetzen();
     if (box.an) pfeileSetzen();
@@ -5002,7 +5164,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     return {
       faerbung: faerbungWahl, groesseRel: groesse.value / 100 / abstandPunkte, edl: Number(edlRegler.value),
       licht: lichtRegler.disabled ? gemerkt.licht : Number(lichtRegler.value),
-      effekte: { ...effekte },
+      effekte: { ...effekte }, sonneRicht, sonneHoch,
       // Klassen, die es hier nicht gibt, bleiben, wie sie zuletzt waren
       klassenAus: [...(gemerkt.klassenAus || []).filter(k => !hier.has(k)), ...klassenAus],
       geb: geb ? geb.gruppe.visible : gebLaeuft || false, dach: gebArt, sockel: !!(sockel && sockel.visible),
@@ -5032,6 +5194,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     if (Number.isFinite(g.groesseRel) && g.groesseRel > 0) groesse.value = groesseAus(g.groesseRel);
     regler(edlRegler, g.edl); regler(lichtRegler, g.licht);
     reglerZeigen();
+    sonneSetzen(g.sonneRicht, g.sonneHoch);
     for (const [art, an] of Object.entries(g.effekte || {})) if (an && !effekte[art]) klick(`[data-effekt="${art}"]`);
     for (const k of g.klassenAus || []) { const b = $(`[data-klasse="${k}"]`); if (b && b.classList.contains('is-on')) b.click(); }
     if (g.geb && info.gebaeude) gebKnopf.click();
@@ -5068,9 +5231,29 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     // Modell (18.11.2026, nach dem Video zu STEP Topo): weißes Massenmodell, Bäume aus den Laserpunkten, Sockel
     modell: { darstellung: 'gelaende', faerbung: 'weiss', licht: 80, edl: 35,
       effekte: { verdeckung: false, kugeln: false, linien: false }, nurBoden: true,
-      geb: true, dach: 'weiss', sockel: true, baeume: true, achsen: false, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' }
+      geb: true, dach: 'weiss', sockel: true, baeume: true, achsen: false, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
+    // Die reine Laserwolke (25.12.2026, das sechste): alle Punkte nach Klassen, kein Modell dazu
+    klassen: { darstellung: 'punkte', groesse: 0.4, faerbung: 'klasse', licht: 30, edl: 15,
+      effekte: { verdeckung: false, kugeln: true, linien: false }, klassenAus: [18],
+      geb: false, sockel: false, achsen: false, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' },
+    // Schräglicht (25.12.2026): nur der Boden, tiefe Sonne aus Nordwesten mit Schlagschatten
+    relief: { darstellung: 'gelaende', faerbung: 'weiss', licht: 100, edl: 0, sonne: [315, 20],
+      effekte: { verdeckung: false, kugeln: false, linien: false, schlag: true }, nurBoden: true,
+      geb: false, sockel: false, achsen: false, strassen: false, kataster: false, kamera: 'perspektive', grund: 'verlauf' }
   };
   const stilKnoepfe = wurzel.querySelectorAll('[data-stil]');
+  /* Vorschau je Preset (25.12.2026 gewünscht): feste Bilder aus zwei Kacheln bei Dagenbach (BVV), kein eigenes
+   * Zeichnen — das müsste für jedes Preset Luftbild, Gebäude und Bäume laden. Nicht im PW-Viewer (kein Bodenraster). */
+  if (d.gitter) {
+    $('.lz-stil').classList.add('mit-bild');
+    stilKnoepfe.forEach(b => {
+      const i = document.createElement('img');
+      i.alt = '';
+      i.src = `icons/presets/${b.dataset.stil}.webp`;
+      i.addEventListener('error', () => i.remove());        // offline noch nie geladen: dann nur der Name
+      b.prepend(i);
+    });
+  }
   let stilAktiv = null, stilWendet = false;
   const stilMarkieren = art => {
     stilAktiv = art;
@@ -5092,6 +5275,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       edlRegler.value = String(g.edl);
       if (!lichtRegler.disabled) lichtRegler.value = String(g.licht);
       reglerZeigen();
+      if (g.sonne) sonneSetzen(...g.sonne);
       for (const e of Object.keys(effekte)) if (!!g.effekte[e] !== effekte[e]) klick(`[data-effekt="${e}"]`);
       wurzel.querySelectorAll('.lz-klassenliste [data-klasse]').forEach(b => {
         const k = Number(b.dataset.klasse), soll = g.nurBoden ? BODEN.has(k) : !g.klassenAus.includes(k);
@@ -5162,6 +5346,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     gebFlaecheMat.dispose(); gebKanteMat.dispose(); gebZielMat.dispose(); if (dachTextur) dachTextur.dispose(); linienMat.dispose(); linienHauptMat.dispose();
     linienSzene.traverse(o => { if (o.geometry) o.geometry.dispose(); });
     if (regen) regen.entsorgen();
+    schU.schTex.value.dispose();
     geo.dispose(); material.dispose(); edl.dispose(); ziel.dispose(); schirm.geometry.dispose();
     kugelGeo.dispose(); kugelMat.dispose(); linieMat.dispose(); strichMat.dispose();
     /* dispose() gibt den WebGL-Kontext nicht frei: Browser halten nur rund 16, danach
