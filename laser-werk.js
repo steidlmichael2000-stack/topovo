@@ -974,11 +974,27 @@ const inMaske = (M, e, n) => {
  * Hilfs-Worker und ohne entpackten Vorrat. Im Speicher sind so höchstens zwei zugleich. */
 const STROM_AB = 5;
 
+/* Dieselbe Kachel aus einem anderen Land (Grenze NRW/Rheinland-Pfalz, 25.12.2026): Beide Länder nennen sie gleich,
+ * die Dateien sind verschieden. Wechselt die Adresse, fliegt die alte Fassung aus dem Speicher. */
+const kachelQuelle = new Map();   // Kachel → Adresse ohne Anhang
+function vorratPruefen(kacheln) {
+  for (const { kachel, url } of kacheln) {
+    if (!url) continue;
+    const q = url.split('?')[0], alt = kachelQuelle.get(kachel);
+    kachelQuelle.set(kachel, q);
+    if (!alt || alt === q) continue;
+    const v = vorrat.get(kachel), e = entpackt.get(kachel);
+    if (v) { lazPerf._free(v.zeiger); vorrat.delete(kachel); }
+    if (e) { entpackt.delete(kachel); entpacktSumme -= e.bytes; }
+  }
+}
+
 async function ausschneiden({ kacheln, bereich, umriss, max, nurBoden, vorratMax, entpacktMax = 0, parallel = 1, gitterZellen = 0, zGrenze = null, stuecke = 0, nativ = false }) {
   const strom = kacheln.length >= STROM_AB;
   if (strom) { entpacktMax = 0; zGrenze = null; }
   if (!lazPerf) lazPerf = await Copc.Las.PointData.createLazPerf({ locateFile: f => 'vendor/copc/' + f });
   const LP = lazPerf;
+  vorratPruefen(kacheln);
 
   // Erst alle Kacheln da haben, eine nach der anderen. Die Zeiten je Schritt
   // stehen unten in der Ansicht — damit sich sagen lässt, wo es hängt.
@@ -1909,8 +1925,8 @@ function dhdnPunkt(e, n, h, streifen) {
   return tmHin(pb, lb, ELL_BESSEL, 3 * streifen, 1, streifen * 1e6 + 500000);
 }
 
-/** Ziel des Exports: 'utm', 'utm33' (Brandenburg: Rechtswert ohne Zonenziffer), 3 / 4 / 5 (DB_REF GK)
- *  oder 'd3' / 'd4' / 'd5' (DHDN GK über BeTA2007). */
+/** Ziel des Exports: 'utm', 'utm33' (Brandenburg: Rechtswert ohne Zonenziffer), 2 bis 5 (DB_REF GK)
+ *  oder 'd2' bis 'd5' (DHDN GK über BeTA2007). */
 function zielPunkt(e, n, h, ziel) {
   if (typeof ziel === 'number') return dbrefPunkt(e, n, h, ziel);
   if (ziel.startsWith('utm')) return [e - Number(ziel.slice(3)) * 1e6, n];
@@ -1996,11 +2012,13 @@ const WKT_DHDN = 'GEOGCS["DHDN",DATUM["Deutsches_Hauptdreiecksnetz",SPHEROID["Be
 const LAS_CRS = {
   utm: { epsg: 25832, wkt: 'PROJCS["ETRS89 / UTM zone 32N",GEOGCS["ETRS89",DATUM["European_Terrestrial_Reference_System_1989",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY["EPSG","6258"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4258"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","25832"]]' },
   utm33: { epsg: 25833, wkt: 'PROJCS["ETRS89 / UTM zone 33N",GEOGCS["ETRS89",DATUM["European_Terrestrial_Reference_System_1989",SPHEROID["GRS 1980",6378137,298.257222101,AUTHORITY["EPSG","7019"]],TOWGS84[0,0,0,0,0,0,0],AUTHORITY["EPSG","6258"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4258"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",15],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","25833"]]' },
+  2: { epsg: 5682, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 2 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",6],PARAMETER["scale_factor",1],PARAMETER["false_easting",2500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5682"]]` },
   3: { epsg: 5683, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 3 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",1],PARAMETER["false_easting",3500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5683"]]` },
   4: { epsg: 5684, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5684"]]` },
   // Brandenburg liegt in GK4 und GK5 (15° O)
   5: { epsg: 5685, wkt: `PROJCS["DB_REF / 3-degree Gauss-Kruger zone 5 (E-N)",${WKT_DBREF},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",15],PARAMETER["scale_factor",1],PARAMETER["false_easting",5500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5685"]]` },
   // DHDN in der Reihenfolge Rechts, Hoch wie DB_REF (EPSG:5677/5678 statt 31467/31468)
+  d2: { epsg: 5676, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 2 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",6],PARAMETER["scale_factor",1],PARAMETER["false_easting",2500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5676"]]` },
   d3: { epsg: 5677, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 3 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",9],PARAMETER["scale_factor",1],PARAMETER["false_easting",3500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5677"]]` },
   d4: { epsg: 5678, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 4 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",12],PARAMETER["scale_factor",1],PARAMETER["false_easting",4500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5678"]]` },
   d5: { epsg: 5679, wkt: `PROJCS["DHDN / 3-degree Gauss-Kruger zone 5 (E-N)",${WKT_DHDN},PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",15],PARAMETER["scale_factor",1],PARAMETER["false_easting",5500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","5679"]]` }

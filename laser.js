@@ -54,7 +54,12 @@ const KLASSEN_BW = {
   2: ['Boden (DGM1)', '#b9824d'],
   20: ['Oberfläche (DOM1)', '#4fb35a']
 };
-const KLASSEN_JE = { nw: KLASSEN_NW, bb: KLASSEN_BB, bw: KLASSEN_BW };
+/* Rheinland-Pfalz (25.12.2026): Laserpunkte Gelände (LPG) und Objekte (LPO) in einer Datei, ausgezählt nur diese zwei */
+const KLASSEN_RP = {
+  2: ['Boden', '#b9824d'],
+  20: ['Objekte, Bewuchs', '#4fb35a']
+};
+const KLASSEN_JE = { nw: KLASSEN_NW, bb: KLASSEN_BB, rp: KLASSEN_RP, bw: KLASSEN_BW };
 // Je Ansicht gesetzt (laserAnsicht: info.klassen, info.boden, info.baumKlassen); ohne Angabe die der BVV
 let KLASSEN = KLASSEN_BVV;
 const klasseName = k => (KLASSEN[k] || [`Klasse ${k}`])[0];
@@ -550,6 +555,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
           <button type="button" class="seg-btn" data-ex-system="dhdn" title="DHDN über das BeTA2007-Gitter der AdV — für alte Gauß-Krüger-Pläne">DHDN</button>
         </div>
         <div class="seg seg-paar lz-ex-streifen" role="group" aria-label="Gauß-Krüger-Streifen" hidden>
+          <button type="button" class="seg-btn" data-ex-streifen="2">GK2 (6° O)</button>
           <button type="button" class="seg-btn" data-ex-streifen="3">GK3 (9° O)</button>
           <button type="button" class="seg-btn" data-ex-streifen="4">GK4 (12° O)</button>
           <button type="button" class="seg-btn" data-ex-streifen="5">GK5 (15° O)</button>
@@ -1849,10 +1855,21 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   wurzel.querySelectorAll('[data-dach]').forEach(b => b.addEventListener('click', () => dachSetzen(b.dataset.dach)));
 
   /* LoD2 des Ausschnitts, einmal geholt — für die Auflage und als Hindernis beim Regen */
-  let lod2Roh = null;
+  let lod2Roh = null, regenWartet = false;
   function lod2Holen() {
-    if (!lod2Roh) lod2Roh = info.gebaeude(d.mitte[0] - halb, d.mitte[1] - halb, d.mitte[0] + halb, d.mitte[1] + halb)
-      .catch(err => { lod2Roh = null; throw err; });
+    if (!lod2Roh) {
+      /* Ungepackte Kacheln (Rheinland-Pfalz bis 197 MB) dauern Minuten: Stand am Knopf und in der Regentafel */
+      const uhr = info.gebaeudeStand ? setInterval(() => {
+        const s = info.gebaeudeStand();
+        if (!laeuft || !s) return;
+        const text = `${Math.round(s.da / 1e6)} von ${Math.round(s.gesamt / 1e6)} MB`;
+        if (gebLaeuft) gebKnopf.querySelector('small').textContent = text;
+        if (regenWartet) regenStand(`Gebäude laden … ${text}`);
+      }, 400) : 0;
+      lod2Roh = info.gebaeude(d.mitte[0] - halb, d.mitte[1] - halb, d.mitte[0] + halb, d.mitte[1] + halb)
+        .catch(err => { lod2Roh = null; throw err; })
+        .finally(() => clearInterval(uhr));
+    }
     return lod2Roh;
   }
   gebKnopf.addEventListener('click', async () => {
@@ -2550,7 +2567,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     katWahl.innerHTML = `<div class="kml-wahl">${(info.katasterFarben || []).map(c =>
       `<button type="button" class="kml-farbe${c.wert === katFarbe ? ' is-on' : ''}" data-katfarbe="${c.wert}"
         style="background:${c.wert}" aria-label="${c.name}" title="${c.name}"></button>`).join('')}</div>` +
-      // Nur bei echten Linien (NRW, Brandenburg) — die Parzellarkarte färbt die Punkte selbst
+      // Nur bei echten Linien (NRW, Brandenburg, Rheinland-Pfalz) — die Parzellarkarte färbt die Punkte selbst
       // Ein Schalter wie die Auflagen (03.12.2026 gewünscht, vorher zwei Knöpfe Zeigen | Verdecken)
       (info.flurstuecke ? `<button type="button" class="seg-btn lz-klasse lz-kat-verd${katVerdeckt ? ' is-on' : ''}" data-ik="auge-zu"
         aria-pressed="${katVerdeckt}" title="Grenzen unter Bäumen und Dächern ausblenden"><span class="lz-name">Verdecken</span><small>${katVerdeckt ? 'an' : 'aus'}</small></button>` : '');
@@ -2569,7 +2586,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   }
 
   /* Flurstücke als Linien (03.12.2026 gewünscht: „echte Linien, auf Geländehöhe gerechnet“), wo das Land
-   * sie als Geometrie gibt (info.flurstuecke: NRW, Brandenburg). Jede Grenze einmal — beide Nachbarn
+   * sie als Geometrie gibt (info.flurstuecke: NRW, Brandenburg, Rheinland-Pfalz). Jede Grenze einmal — beide Nachbarn
    * tragen sie —, alle 1 m auf den Laserboden gelegt wie Achsen und Straßen, ohne Tiefentest; die Nummer
    * (Zähler/Nenner) im Flurstück, nur nah und nie übereinander wie die KML-Namen (katNamenSetzen).
    * Bayern gibt nur die Parzellarkarte als Bild: dort färbt sie die Punkte wie bisher (katasterLaden). */
@@ -3006,15 +3023,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   // boden: 0 alle, 1 nur Boden, 2 Boden und Rest getrennt (zwei LAS)
   const ex = { umfang: 'ausschnitt', boden: info.nurBoden ? 1 : 0, farbe: false, system: 'utm', streifen: '4', geb: false, bild: false, laeuft: false };
   {
-    // Vorwahl des Streifens nach der Lage: Grenzen bei 10,5° und 13,5° O, grob aus dem UTM-Rechtswert
+    // Vorwahl des Streifens nach der Lage: Grenzen bei 7,5°, 10,5° und 13,5° O, grob aus dem UTM-Rechtswert
     // (in Brandenburg mit Zonenziffer davor, Zone 33 um 15° O — siehe LASER_ZONE in app.js)
     const zone = d.mitte[0] >= 1e7 ? Math.floor(d.mitte[0] / 1e6) : 32;
     const breite = d.mitte[1] / 111132 * Math.PI / 180;
     const laenge = 6 * zone - 183 + (d.mitte[0] - (zone === 32 ? 0 : zone * 1e6) - 500000) / (111320 * Math.cos(breite));
-    ex.vorschlag = laenge < 10.5 ? '3' : laenge < 13.5 ? '4' : '5';
+    ex.vorschlag = laenge < 7.5 ? '2' : laenge < 10.5 ? '3' : laenge < 13.5 ? '4' : '5';
     ex.streifen = ex.vorschlag;
-    // Nur die Streifen der Gegend: GK5 gibt es erst östlich von 13,5°, GK3 nicht in Zone 33
-    ex.streifenDa = zone === 32 ? ['3', '4'] : ['4', '5'];
+    // Nur die Streifen der Gegend: GK5 gibt es erst östlich von 13,5°, GK3 nicht in Zone 33;
+    // GK2 westlich von 7,5° (NRW, Rheinland-Pfalz), um die Grenze herum stehen beide Nachbarn da
+    ex.streifenDa = zone === 32 ? laenge < 9 ? ['2', '3'] : ['3', '4'] : ['4', '5'];
   }
   const exSek = $('[data-bereich="export"]');
   const exKacheln = d.kacheln || [];
@@ -4591,7 +4609,11 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
           gebaeude = 'punkte';
           if (info.gebaeude) {
             try {
-              gebaeude = (await lod2Holen()).map(b => {
+              regenWartet = true;
+              const roh = await lod2Holen().finally(() => { regenWartet = false; });
+              if (!laeuft) return false;
+              regenStand('Gelände wird vorbereitet …');
+              gebaeude = roh.map(b => {
                 let top = -Infinity;
                 for (const r of b.d) for (const h of r.h) top = Math.max(top, h);
                 return { top: top - d.zMin, ringe: b.d.map(r => r.p.map((v, i) => v - d.mitte[i % 2])) };
@@ -5244,12 +5266,16 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   const stilKnoepfe = wurzel.querySelectorAll('[data-stil]');
   /* Vorschau je Preset (25.12.2026 gewünscht): feste Bilder aus zwei Kacheln bei Dagenbach (BVV), kein eigenes
    * Zeichnen — das müsste für jedes Preset Luftbild, Gebäude und Bäume laden. Nicht im PW-Viewer (kein Bodenraster). */
+  /* Klassen und Modell sehen ohne Gebäudeklasse anders aus: kein Rot, keine Bäume (Rheinland-Pfalz und die Ersatzwolke
+   * nur zwei Klassen, NRW und Brandenburg mit hellen letzten Echos) */
+  const stilBild = stil => stil === 'klassen' && info.klassen ? (/^(nw|bb)$/.test(info.klassen) ? 'klassen-echo' : 'klassen-zwei')
+    : stil === 'modell' && $('.lz-baeume').hidden ? (info.gebaeude ? 'modell-ohne' : 'relief') : stil;   // Brandenburg ohne LoD2: nur Gelände
   if (d.gitter) {
     $('.lz-stil').classList.add('mit-bild');
     stilKnoepfe.forEach(b => {
       const i = document.createElement('img');
       i.alt = '';
-      i.src = `icons/presets/${b.dataset.stil}.webp`;
+      i.src = `icons/presets/${stilBild(b.dataset.stil)}.webp`;
       i.addEventListener('error', () => i.remove());        // offline noch nie geladen: dann nur der Name
       b.prepend(i);
     });

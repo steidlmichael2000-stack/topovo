@@ -9498,6 +9498,23 @@ const LASER_LAENDER = {
     baumKlassen: [],
     luftbild: true, kataster: true, gebaeude: false
   },
+  /* Rheinland-Pfalz (25.12.2026, LVermGeoRP, dl-de/by-2-0): geobasis-rlp.de gibt CORS *, Bytebereiche und
+   * Content-Length frei, LAZ 1.2 Format 1 je km in UTM 32 (21.108 Kacheln, im Median 206 MB, bis 1,2 GB; der Server
+   * schickt 0,4–1,6 MB/s). Klassen ausgezählt an 451_5438, 381_5531 und 398_5579: nur 2 Boden und 20 alles
+   * darüber (Bewuchs, Gebäude) — ohne Gebäudeklasse, also keine Bäume. Steht vor bw: An der Grenze gehen
+   * echte Punkte vor den Ersatz. */
+  rp: {
+    rahmen: { s: 48.96, n: 50.95, w: 6.1, o: 8.52 },
+    url: k => `https://geobasis-rlp.de/data/las/current/las/lpolpg_32_${k}_1_rp.laz`,
+    // Wortlaut nach den Nutzungsbedingungen des LVermGeoRP
+    quelle: `© GeoBasis-DE / LVermGeoRP (${JAHR}), dl-de/by-2-0, www.lvermgeo.rlp.de [Daten bearbeitet]`,
+    quelleKurz: '© GeoBasis-DE / LVermGeoRP (dl-de/by-2-0), bearbeitet',
+    lazName: 'des LVermGeoRP',
+    klassen: 'rp',
+    boden: [2],
+    baumKlassen: [],
+    luftbild: true, kataster: true, gebaeude: true
+  },
   /* Baden-Württemberg (03.12.2026, so gewünscht): Das LGL gibt keine Laserpunkte offen heraus. Statt dessen
    * eine Ersatzwolke aus DGM1 und DOM1 (je 1 m, über den Worker wie im Profil) — laserErsatzDaten. Der
    * Nutzer fand, sie sehe „fast genauso aus wie die Punktwolke selbst“; gröber ist sie trotzdem: eine
@@ -9536,7 +9553,7 @@ const LASER_LAENDER = {
  * 368 000): Kachelnamen (`33368_5808`) kommen so nie mit UTM-32-Kacheln in NRW durcheinander, die
  * ganze Kachelrechnung (÷ 1000) bleibt, und lzZurueck erkennt die Zone allein an der Größe der Zahl.
  * Hinaus (Luftbild, Kataster, Export) geht der Rechtswert ohne Ziffer mit EPSG:25833. */
-const LASER_ZONE = { by: 32, nw: 32, bb: 33, bw: 32, sn: 33 };
+const LASER_ZONE = { by: 32, nw: 32, bb: 33, rp: 32, bw: 32, sn: 33 };
 let laserZone = 32;
 const zoneVersatz = z => z === 32 ? 0 : z * 1e6;
 const lzHinIn = (z, lat, lon) => z === 32 ? utm32Hin(lat, lon) : tmHin(lat, lon, ELL_GRS80, 6 * z - 183, 0.9996, z * 1e6 + 5e5);
@@ -9602,7 +9619,7 @@ function laserGrenzenDa(g) {
     // Vorher gefragte Kacheln außerhalb (Netzfehler, −1) gelten jetzt als „gibt es nicht“
     if (!laserLandVon(k)) { if (v === -1) laserGroessen.set(k, 0); }
     else if (laserErsatzKachel(k)) laserGroessen.set(k, -3);
-    else if (v === 0 || v === null) laserGroessen.delete(k);    // vielleicht im falschen Land gefragt: neu fragen
+    else if (v === 0 || v === null || v === -1) laserGroessen.delete(k);    // vielleicht im falschen Land gefragt: neu fragen
   }
 }
 let laserAn = false;
@@ -9665,7 +9682,8 @@ function laserZuWeit(ks) {
 const LASER_SPEICHERN_MAX = 400;
 const laserWahlMax = () => LASER_SPEICHERN_MAX;
 const laserGroessen = new Map();   // Kachel → Bytes; 0 = gibt es nicht, −1 = unbekannt, null = wird geprüft
-const laserAdressen = new Map();   // Kachel → Adresse
+const laserAdressen = new Map();   // Land/Kachel → Adresse
+const laserGroessenLand = new Map();   // Kachel → Land, dessen Datei die Größe meint
 let laserImSpeicher = new Set();
 let laserLaedt = null;       // { art, nr, von, wert, gesamt } während des Ladens
 let laserWerk = null;
@@ -9834,7 +9852,10 @@ const LASER_KATASTER = {
     + '&LAYERS=adv_alkis_flurstuecke&STYLES=&CRS=EPSG:25832&FORMAT=image/png&TRANSPARENT=TRUE',
   // Brandenburg (03.12.2026): ALKIS-WMS der LGB, Flurstücke mit Nummern, CORS *, bis 8000 px, in UTM 33
   bb: 'https://isk.geobasis-bb.de/ows/alkis_wms?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap'
-    + '&LAYERS=adv_alkis_flurstuecke&STYLES=&CRS=EPSG:25833&FORMAT=image/png&TRANSPARENT=TRUE'
+    + '&LAYERS=adv_alkis_flurstuecke&STYLES=&CRS=EPSG:25833&FORMAT=image/png&TRANSPARENT=TRUE',
+  // Rheinland-Pfalz (25.12.2026): WMS Liegenschaften RP, CORS *, bis 8400 px
+  rp: 'https://geo5.service24.rlp.de/wms/liegenschaften_rp.fcgi?SERVICE=WMS&VERSION=1.3.0&REQUEST=GetMap'
+    + '&LAYERS=Flurstueck&STYLES=&CRS=EPSG:25832&FORMAT=image/png&TRANSPARENT=TRUE'
 };
 /* Die Ansicht rechnet mit Zonenziffer (siehe LASER_ZONE) — die Dienste bekommen den Rechtswert ohne */
 const laserBbox = (land, e0, n0, e1, n1) => { const d = zoneVersatz(LASER_ZONE[land] || 32); return `${e0 - d},${n0},${e1 - d},${n1}`; };
@@ -9880,16 +9901,22 @@ function flurstueck(ringe, zae, nen, flaeche, lage) {
   ringe = ringe.filter(r => r.length > 2);
   return { ringe, nr: zae ? (nen ? `${zae}/${nen}` : String(zae)) : '', flaeche: Number(flaeche) || null, lage: lage || '', mitte: flurstMitte(ringe) };
 }
-async function flurstueckeNw(e0, n0, e1, n1) {
+/** WFS „ALKIS vereinfacht“ in GML — NRW und Rheinland-Pfalz (25.12.2026, CORS *) antworten gleich. */
+const FLURST_WFS = {
+  nw: 'https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht',
+  rp: 'https://www.geoportal.rlp.de/registry/wfs/519'
+};
+const flurstueckeWfs = land => async (e0, n0, e1, n1) => {
   const raus = [], seite = 5000;
   for (let start = 0; start < LASER_FLURST_MAX; start += seite) {
-    const r = await fetch('https://www.wfs.nrw.de/geobasis/wfs_nw_alkis_vereinfacht?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature'
+    const r = await fetch(FLURST_WFS[land] + '?SERVICE=WFS&VERSION=2.0.0&REQUEST=GetFeature'
       + `&TYPENAMES=ave:Flurstueck&BBOX=${e0},${n0},${e1},${n1},urn:ogc:def:crs:EPSG::25832&SRSNAME=urn:ogc:def:crs:EPSG::25832`
       + `&COUNT=${seite}&STARTINDEX=${start}`);
-    if (!r.ok) throw new Error(`Flurstücke NRW: HTTP ${r.status}`);
+    if (!r.ok) throw new Error(`Flurstücke ${land}: HTTP ${r.status}`);
     const teile = (await r.text()).split('<wfs:member>').slice(1);
     for (const m of teile) {
-      const wert = n => { const a = m.indexOf(`<${n}>`); return a < 0 ? '' : xmlText(m.slice(a + n.length + 2, m.indexOf(`</${n}>`, a))); };
+      // NRW schreibt <flaeche>, Rheinland-Pfalz <ave:flaeche>
+      const wert = n => { const t = m.match(new RegExp(`<(?:ave:)?${n}>([^<]*)<`)); return t ? xmlText(t[1]) : ''; };
       const ringe = [...m.matchAll(/<gml:posList[^>]*>([^<]*)<\/gml:posList>/g)].map(x => {
         const z = x[1].trim().split(/\s+/).map(Number), p = [];
         for (let i = 0; i + 1 < z.length; i += 2) p.push([z[i], z[i + 1]]);
@@ -9900,7 +9927,7 @@ async function flurstueckeNw(e0, n0, e1, n1) {
     if (teile.length < seite) break;
   }
   return raus;
-}
+};
 async function flurstueckeBb(e0, n0, e1, n1) {
   const v = zoneVersatz(33), crs = 'http://www.opengis.net/def/crs/EPSG/0/25833', raus = [];
   let url = `https://ogc-api.geobasis-bb.de/alkis-vereinfacht/v1/collections/flurstueck/items?bbox=${e0 - v},${n0},${e1 - v},${n1}`
@@ -9920,7 +9947,7 @@ async function flurstueckeBb(e0, n0, e1, n1) {
   }
   return raus;
 }
-const LASER_FLURSTUECKE = { nw: flurstueckeNw, bb: flurstueckeBb };
+const LASER_FLURSTUECKE = { nw: flurstueckeWfs('nw'), bb: flurstueckeBb, rp: flurstueckeWfs('rp') };
 
 // Luftbild: das DOP20 des Landes aus LAND_WMS, gleich in UTM32 bzw. 33 (NRW und Brandenburg geben CORS ebenfalls frei)
 const laserLuftbildUrl = land => (e0, n0, e1, n1, w, h) =>
@@ -9980,7 +10007,7 @@ async function laserKostra(e, n) {
 }
 
 /** Gebäude aus dem LoD2 (gebaeude.js), deren Umring den Bereich berührt. */
-/* land 'by': 2-km-Kacheln der BVV, 'nw': 1-km-Kacheln von Geobasis NRW (gebaeudeKachel) */
+/* land 'by': 2-km-Kacheln der BVV, 'nw': 1-km-Kacheln von Geobasis NRW, 'rp': 2 km (gebaeudeKachel) */
 const laserGebaeude = (land = 'by') => async (e0, n0, e1, n1) => {
   /* Sachsen in UTM 33: Die Ansicht rechnet mit Zonenziffer vor dem Rechtswert, das LoD2 ohne — ab- und
    * wieder draufrechnen, auf Kopien (die Kacheln liegen im Zwischenspeicher) */
@@ -9995,7 +10022,7 @@ const laserGebaeude = (land = 'by') => async (e0, n0, e1, n1) => {
 async function laserGebaeudeIn(land, e0, n0, e1, n1) {
   // Für den Export auch über mehrere Kacheln: jede Kachel dazwischen
   // Bayern und Sachsen 2-km-Kacheln, NRW und BW 1 km (BW lief bis 03.12.2026 fälschlich mit 2 km — nie benutzt, bis zur BW-Ersatzwolke)
-  const km = land === 'by' || land === 'sn' ? 2 : 1, kacheln = new Set();
+  const km = land === 'by' || land === 'sn' || land === 'rp' ? 2 : 1, kacheln = new Set();
   for (let e = Math.floor(e0 / 1000 / km); e <= Math.floor(e1 / 1000 / km); e++)
     for (let n = Math.floor(n0 / 1000 / km); n <= Math.floor(n1 / 1000 / km); n++) kacheln.add(`${e * km}_${n * km}`);
   const listen = await Promise.all([...kacheln].map(k => gebaeudeKachel(...k.split('_').map(Number), land)));
@@ -10587,30 +10614,47 @@ function laserZiehenBinden() {
   });
 }
 
-async function laserAdresse(kachel) {
-  if (laserAdressen.has(kachel)) return laserAdressen.get(kachel);
-  const land = LASER_LAENDER[laserLandVon(kachel)] || LASER_LAENDER.by;
+/* Wessen Datei zu einer Kachel gehört. An der Grenze NRW/Rheinland-Pfalz (25.12.2026) führen beide Länder jede
+ * Grenzkachel mit eigenem Inhalt — dann zählt das Land in der Mitte der Wahl, sonst laserLandVon. */
+function laserLandFuer(kachel) {
+  const l = laserMitteLand(), eigen = laserLandVon(kachel);
+  return l && l !== eigen && !LASER_LAENDER[l].ersatz && laserLaenderVon(kachel).includes(l) ? l : eigen;
+}
+/* Von welchem Land die gespeicherte Datei stammt, nur wo es nicht laserLandVon ist: { Kachel: Land } */
+const LASER_GERAET_LAND = 'trackpilot.laserGeraetLand';
+const laserGeraetLaender = () => { try { return JSON.parse(localStorage.getItem(LASER_GERAET_LAND)) || {}; } catch (e) { return {}; } };
+const laserGeraetPasst = (kachel, land) => laserGeraet.has(kachel) && (laserGeraetLaender()[kachel] || laserLandVon(kachel) || land) === land;
+
+async function laserAdresse(kachel, landKey = laserLandFuer(kachel)) {
+  const schluessel = `${landKey}/${kachel}`;
+  if (laserAdressen.has(schluessel)) return laserAdressen.get(schluessel);
+  const land = LASER_LAENDER[landKey] || LASER_LAENDER.by;
   let url = land.url(kachel);
   if (/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
     const lokal = `laser-probe/${kachel}.laz`;
     try { if ((await fetch(lokal, { method: 'HEAD' })).ok) url = lokal; } catch (e) { /* dann der Worker */ }
   }
-  laserAdressen.set(kachel, url);
+  laserAdressen.set(schluessel, url);
   return url;
 }
 
 /** Größe der Kacheln im Rahmen nachsehen (HEAD), soweit noch unbekannt. */
 function laserGroessenHolen() {
   for (const k of laserKacheln()) {
-    if (laserGroessen.has(k) || laserGeraet.has(k)) continue;
+    if (laserGeraet.has(k)) continue;
+    const fuer = laserLandFuer(k);
+    if (laserGroessen.has(k) && (laserGroessenLand.get(k) || fuer) === fuer) continue;
+    if (laserGroessenLand.has(k)) laserImSpeicher.delete(k);        // im Speicher liegt die Datei des anderen Landes
+    laserGroessenLand.set(k, fuer);
     if (laserGrenzen && !laserLandVon(k)) { laserGroessen.set(k, 0); continue; }   // in keinem Land mit Laserpunkten
     if (laserErsatzKachel(k)) { laserGroessen.set(k, -3); continue; }             // wird erzeugt, nichts zu laden
     laserGroessen.set(k, null);
-    laserAdresse(k)
+    const noch = () => laserGroessen.get(k) === null && laserGroessenLand.get(k) === fuer;
+    laserAdresse(k, fuer)
       .then(url => fetch(url, { method: 'HEAD' }))
       // Nur eintragen, wenn inzwischen nicht neu eingeordnet (Grenzen kamen während der Abfrage, laserGrenzenDa)
-      .then(r => { if (laserGroessen.get(k) === null) laserGroessen.set(k, r.ok ? Number(r.headers.get('Content-Length')) || -1 : r.status === 404 ? 0 : -1); })
-      .catch(() => { if (laserGroessen.get(k) === null) laserGroessen.set(k, -1); })
+      .then(r => { if (noch()) laserGroessen.set(k, r.ok ? Number(r.headers.get('Content-Length')) || -1 : r.status === 404 ? 0 : -1); })
+      .catch(() => { if (noch()) laserGroessen.set(k, -1); })
       .then(() => { if (laserAn && !laserLaedt) laserLeiste(); });
   }
 }
@@ -10632,7 +10676,7 @@ function laserTipp(latlng) {
   if (laserUmrissArt()) { laserEckeTipp(L.latLng(latlng)); return; }
   const land = laserLandBei(lat, lng);
   if (!land) {
-    laserFehler = 'Laserpunkte gibt es offen nur in Bayern, NRW und Brandenburg, in Baden-Württemberg und Sachsen einen Ersatz aus DGM und DOM.';
+    laserFehler = 'Laserpunkte gibt es offen nur in Bayern, NRW, Brandenburg und Rheinland-Pfalz, in Baden-Württemberg und Sachsen einen Ersatz aus DGM und DOM.';
     laserLeiste();
     return;
   }
@@ -10803,32 +10847,31 @@ async function laserLaden(auswahl = null) {
     laserGroessenHolen();
   }
   let namen = (auswahl ? laserUmrissKacheln(auswahl.umriss).filter(k => laserKacheln().includes(k)) : laserKacheln())
-    .filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k));
+    .filter(k => laserErsatzWahl() || laserGroessen.get(k) !== 0 || laserGeraet.has(k));
   if (!namen.length || namen.length > LASER_KACHELN_MAX || laserZuWeit(namen)) return;
-  // Alle Kacheln aus einem Land (Bayern, NRW und Brandenburg grenzen nicht aneinander; nur bei „Kacheln“ ließe sich mischen).
+  // Alle Kacheln aus einem Land (NRW und Rheinland-Pfalz grenzen aneinander: Die Adresse kommt dann vom Land der Wahl, unten).
   // An einer Grenze (Ulm/Neu-Ulm, 04.12.2026) gilt das Land der gewählten Stelle: Die Ersatzwolke nimmt alle Kacheln
   // (jenseits der Grenze bleibt sie leer), Laserpunkte nur die Kacheln, die das Land berühren.
   // Bei Rechteck, Kreis und Polygon zählt deren Mitte (bis v196 nur die Stelle des Rahmens — am Ulmer Münster hieß es
   // sonst „nur Kacheln aus einem Land“), in der Limitbox das Land der offenen Ansicht.
-  const mitteVon = pts => [0, 1].map(j => (Math.min(...pts.map(p => p[j])) + Math.max(...pts.map(p => p[j]))) / 2);
-  const mitteStelle = laserUmrissArt() ? laserUmriss && mitteVon(laserUmriss) : laserStelle && laserArt !== 'kacheln' ? [laserStelle.e, laserStelle.n] : null;
-  const mitteLand = auswahl && laserGeladenLand ? laserGeladenLand : mitteStelle ? laserLandBei(...lzZurueck(...mitteStelle)) : null;
+  const mitteLand = auswahl && laserGeladenLand ? laserGeladenLand : laserMitteLand();
   if (mitteLand && LASER_LAENDER[mitteLand] && namen.some(k => laserLaenderVon(k).includes(mitteLand))) {
     if (!LASER_LAENDER[mitteLand].ersatz) namen = namen.filter(k => laserLaenderVon(k).includes(mitteLand));
   }
   const landKey = mitteLand && namen.some(k => laserLaenderVon(k).includes(mitteLand)) ? mitteLand : laserLandVon(namen[0]) || 'by';
   const land = LASER_LAENDER[landKey];
-  if (landKey !== mitteLand && namen.some(k => (laserLandVon(k) || 'by') !== landKey)) {
+  if (landKey !== mitteLand && namen.some(k => laserLandVon(k) !== landKey && !laserLaenderVon(k).includes(landKey))) {
     laserFehler = 'Bitte nur Kacheln aus einem Land wählen.';
     laserLeiste();
     return;
   }
   if (land.ersatz) { laserErsatzLaden(landKey, land, namen, auswahl); return; }
   const kacheln = await Promise.all(namen.map(async kachel => {
-    let url = await laserAdresse(kachel);
+    // Grenzkachel: die Datei des gewählten Landes; der Worker erkennt am Wechsel der Adresse, dass sein Vorrat nicht passt
+    let url = await laserAdresse(kachel, laserLaenderVon(kachel).includes(landKey) ? landKey : laserLandVon(kachel));
     // Nativ: die App greift den Download nur mit diesem Zeichen ab (die Weiterleitung achtet nur auf den Pfad)
     if (laserNativ() && url.startsWith(HOEHEN.proxy)) url += (url.includes('?') ? '&' : '?') + 'nativ=1';
-    return { kachel, url, geraet: laserGeraet.has(kachel) };
+    return { kachel, url, geraet: laserGeraetPasst(kachel, landKey) };
   }));
   if (!laserAn || !laserHatWahl() || laserLaedt) return;     // inzwischen beendet oder schon gestartet
   let bereich = laserBereich();
@@ -10916,7 +10959,7 @@ async function laserLaden(auswahl = null) {
           ...(land.baumKlassen ? { baumKlassen: land.baumKlassen } : {}),
           ...(unterzeile ? { unterzeile } : {}),
           dichter: a => laserLaden(a), ...(auswahl ? { ausBox: true, ganz: () => laserLaden(), kamera: auswahl.kamera } : {}),
-          utm: lzHin, utmName: `UTM${laserZone}`, luftbild: land.luftbild ? laserLuftbildUrl(landKey) : null, gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, kostra: laserKostra,
+          utm: lzHin, utmName: `UTM${laserZone}`, luftbild: land.luftbild ? laserLuftbildUrl(landKey) : null, gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, gebaeudeStand: gebLadeStand, kostra: laserKostra,
           achsen: laserAchsen, strassen: laserStrassen, gipfel: laserGipfel, baumpunkte: landKey === 'by' ? laserBaumpunkte : null, kml: laserKml, kmlStil: laserKmlStil, ziel: laserZiel, kataster: land.kataster ? laserKatasterUrl(landKey) : null, flurstuecke: LASER_FLURSTUECKE[landKey] || null, katasterFarbe: parzFarbe(),
           katasterFarben: PARZ_FARBEN, katasterFarbeSetzen: laserKatasterFarbe,
           kacheln: kacheln.filter(k => da.includes(k.kachel)), bereich, umriss, exportieren: laserExportieren, exportAbbrechen: laserExportAbbrechen },
@@ -11037,7 +11080,7 @@ async function laserErsatzLaden(landKey, land, namen, auswahl) {
       klassen: land.klassen, boden: land.boden, baumKlassen: land.baumKlassen, ...(unterzeile ? { unterzeile } : {}),
       dichter: a => laserLaden(a), ...(auswahl ? { ausBox: true, ganz: () => laserLaden(), kamera: auswahl.kamera } : {}),
       utm: lzHin, utmName: `UTM${laserZone}`, luftbild: land.luftbild ? laserLuftbildUrl(landKey) : null,
-      gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, kostra: laserKostra,
+      gebaeude: land.gebaeude ? laserGebaeude(landKey) : null, gebaeudeStand: gebLadeStand, kostra: laserKostra,
       achsen: laserAchsen, strassen: laserStrassen, gipfel: laserGipfel, baumpunkte: null, kml: laserKml, kmlStil: laserKmlStil,
       ziel: laserZiel, kataster: null, flurstuecke: LASER_FLURSTUECKE[landKey] || null, katasterFarbe: parzFarbe(),
       katasterFarben: PARZ_FARBEN, katasterFarbeSetzen: laserKatasterFarbe, kacheln: [], bereich, umriss },
@@ -11098,10 +11141,21 @@ function laserFortschritt() {
 
 /** „2 Kacheln · 230 MB zu laden" — was der Rahmen kostet. */
 /** Liegt die Kachel in einem Land, für das die Wolke aus DGM und DOM erzeugt wird (Baden-Württemberg)? */
+/** Land in der Mitte der Wahl, null bei „Kacheln“ — es entscheidet an einer Grenze (laserLaden). */
+function laserMitteLand() {
+  if (!laserHatWahl() || laserArt === 'kacheln') return null;
+  const mitteVon = pts => [0, 1].map(j => (Math.min(...pts.map(p => p[j])) + Math.max(...pts.map(p => p[j]))) / 2);
+  return laserLandBei(...lzZurueck(...(laserUmrissArt() ? mitteVon(laserUmriss) : [laserStelle.e, laserStelle.n])));
+}
+/** Wird aus der Wahl eine Ersatzwolke? Auch wenn eine Grenzkachel dem Nachbarn mit Laserpunkten zugerechnet ist. */
+const laserErsatzWahl = () => {
+  const l = laserMitteLand();
+  return l ? !!LASER_LAENDER[l].ersatz : laserHatWahl() && laserKacheln().every(laserErsatzKachel);
+};
 const laserErsatzKachel = k => { const l = laserLandVon(k); return !!(l && LASER_LAENDER[l].ersatz); };
 function laserKosten() {
   const ks = laserKacheln();
-  if (ks.length && ks.every(laserErsatzKachel)) {
+  if (ks.length && laserErsatzWahl()) {
     const teile = [`${ks.length} ${ks.length === 1 ? 'Kachel' : 'Kacheln'}`, 'aus DGM1 und DOM1 erzeugt, keine Laserpunkte'];
     if (laserUmrissArt() && laserUmriss) teile.unshift(flaecheText(laserUmrissFlaeche(laserUmriss)));
     if (ks.length > LASER_KACHELN_MAX) teile.push(`3D höchstens ${LASER_KACHELN_MAX}`);
@@ -11220,6 +11274,11 @@ async function laserSpeichern() {
     try { await navigator.storage.persist(); } catch (err) { /* dann eben nicht dauerhaft */ }
   }
   const kacheln = await Promise.all(namen.map(async kachel => ({ kachel, url: await laserAdresse(kachel) })));
+  try {
+    const l = laserGeraetLaender();
+    for (const k of namen) { const f = laserLandFuer(k); if (f && f !== laserLandVon(k)) l[k] = f; else delete l[k]; }
+    localStorage.setItem(LASER_GERAET_LAND, JSON.stringify(l));
+  } catch (e) { /* dann gilt laserLandVon */ }
   if (!laserAn || laserSpeichert) return;
   laserSpeichert = { art: 'laden', nr: 0, von: kacheln.length, kachel: namen[0], wert: 0, gesamt: 0, fertig: 0, fehlen: 0 };
   laserSpeicherMeldung = '';
@@ -11484,15 +11543,15 @@ function laserLeiste() {
   const weg = !L_ && wahl && laserWeg && laserWeg.alles ? laserWeg : null;
   const { anteil, text: stufe } = L_ ? laserStand(L_) : { anteil: 0, text: '' };
   const ks = wahl ? laserKacheln() : [];
-  const keine = !wahl || ks.every(k => laserGroessen.get(k) === 0 && !laserGeraet.has(k));
+  // Ersatzwolke (BW, Sachsen): nichts zum Speichern — der Knopf stand sonst als „Gespeichert“ da (03.12.2026)
+  const ersatz = ks.length > 0 && laserErsatzWahl();
+  const keine = !wahl || !ersatz && ks.every(k => laserGroessen.get(k) === 0 && !laserGeraet.has(k));
   const zuViele = ks.length > LASER_KACHELN_MAX || laserZuWeit(ks.filter(k => laserGroessen.get(k) !== 0 || laserGeraet.has(k)));
   // Kacheln zu weit auseinander, weil woanders noch welche gewählt sind: die nicht sichtbaren abwählen
   const hier = !L_ && wahl && !weg && laserWeg ? ks.filter(k => !laserWeg.kacheln.includes(k)) : [];
   const fern = zuViele && hier.length && hier.length <= LASER_KACHELN_MAX && !laserZuWeit(hier) ? laserWeg.kacheln : null;
   // Speichern: was noch nicht auf dem Gerät liegt und es geben kann
   const zuSpeichern = ks.filter(k => !laserGeraet.has(k) && laserGroessen.get(k) !== 0 && !laserErsatzKachel(k));
-  // Ersatzwolke (BW, Sachsen): nichts zum Speichern — der Knopf stand sonst als „Gespeichert“ da (03.12.2026)
-  const ersatz = ks.length > 0 && ks.every(laserErsatzKachel);
   const aus = L_ ? ' disabled' : '';
   const inhalt = `
     <div class="seg seg-drei seg-ik-oben" role="group" aria-label="Auswahl">${LASER_ARTEN.map(([art, name]) =>

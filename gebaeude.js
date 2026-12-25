@@ -124,8 +124,9 @@ function gebLesen(xml) {
 }
 
 /** Den Text einer Kachel Stück für Stück zerlegen, Gebäude für Gebäude. */
-async function gebStromLesen(antwort) {
-  const leser = antwort.body.pipeThrough(new TextDecoderStream()).getReader();
+async function gebStromLesen(antwort, zaehlen = null) {
+  const strom = zaehlen ? antwort.body.pipeThrough(new TransformStream({ transform(b, z) { zaehlen(b.length); z.enqueue(b); } })) : antwort.body;
+  const leser = strom.pipeThrough(new TextDecoderStream()).getReader();
   const ende = /<\/(?:core:)?cityObjectMember>/g;
   const raus = [];
   let puffer = '';
@@ -149,8 +150,18 @@ async function gebStromLesen(antwort) {
  *  Zahlen. BW (land 'bw'): 1 km aus dem ZIP des LGL. NRW (land 'nw', 18.11.2026): 1 km als
  *  CityGML direkt von opengeodata.nrw.de (CORS *, dl-de/zero-2-0), gleicher AdV-Aufbau wie in Bayern. */
 const GEB_NW_URL = (e, n) => `https://www.opengeodata.nrw.de/produkte/geobasis/3dg/lod2_gml/lod2_gml/LoD2_32_${e}_${n}_1_NW.gml`;
+/* Rheinland-Pfalz (25.12.2026, dl-de/by-2-0): 2 km wie Bayern, direkt (CORS *), aber ungepackt — im Median 6 MB,
+ * in den Städten viel mehr (Koblenz 115 MB, höchstens 197 MB). Gelesen wird im Strom, danach liegt es im Vorrat. */
+const GEB_RP_URL = (e, n) => `https://geobasis-rlp.de/data/geb3dlo/current/gml/LoD2_32_${e}_${n}_2_RP.gml`;
+/* Laufende große Downloads (nur ungepackt vom Landesserver, dort stimmt Content-Length) für die Anzeige im Laserviewer */
+const gebLaden = new Map();
+const gebLadeStand = () => {
+  let da = 0, gesamt = 0;
+  for (const g of gebLaden.values()) { da += g.da; gesamt += g.gesamt; }
+  return gesamt > 5e6 ? { da, gesamt } : null;
+};
 function gebaeudeKachel(e, n, land = 'by') {
-  const s = land === 'bw' || land === 'nw' || land === 'sn' ? `${land}/${e}_${n}` : `${e}_${n}`;
+  const s = land === 'bw' || land === 'nw' || land === 'rp' || land === 'sn' ? `${land}/${e}_${n}` : `${e}_${n}`;
   if (hoehenFehlen.has(`lod2/${s}`)) return Promise.resolve([]);
   const da = gebKacheln.get(s);
   if (da) { gebKacheln.delete(s); gebKacheln.set(s, da); return da; }
@@ -175,10 +186,15 @@ function gebaeudeKachel(e, n, land = 'by') {
       if (!eintrag) { hoehenFehlen.add(`lod2/${s}`); return []; }
       liste = await gebStromLesen(new Response(await zipEintrag(url, eintrag, true)));
     } else {
-      const r = await fetch(land === 'nw' ? GEB_NW_URL(e, n) : gebAdresseUrl(e, n));
+      const r = await fetch(land === 'nw' ? GEB_NW_URL(e, n) : land === 'rp' ? GEB_RP_URL(e, n) : gebAdresseUrl(e, n));
       if (r.status === 404) { hoehenFehlen.add(`lod2/${s}`); return []; }   // keine Kachel: außerhalb Bayerns
       if (!r.ok) throw new Error(`Gebäude: HTTP ${r.status}`);
-      liste = await gebStromLesen(r);
+      const gesamt = land === 'rp' || land === 'nw' ? Number(r.headers.get('content-length')) || 0 : 0;
+      if (gesamt) {
+        const g = { da: 0, gesamt };
+        gebLaden.set(s, g);
+        try { liste = await gebStromLesen(r, b => { g.da += b; }); } finally { gebLaden.delete(s); }
+      } else liste = await gebStromLesen(r);
       HOEHEN.geladen += Number(r.headers.get('content-length')) || 0;
     }
     vorratSchreiben(`lod2/${s}`, new TextEncoder().encode(JSON.stringify(liste)));

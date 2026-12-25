@@ -762,6 +762,12 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   DB_REF/DHDN auch GK5 (geprüft gegen PROJ 0,4/0,6 mm). Klassen nicht veröffentlicht — ausgezählt (`KLASSEN_BB`): 0 erste
   Echos/Bewuchs, 1 niedrig, 2 Boden, 20 letzte Echos über Boden; keine Gebäudeklasse → keine Bäume, LoD2 nicht angeschlossen.
   Der LGB-Server ist langsam (0,2–1,5 MB/s gemessen); die Android-Nativ-Stufe greift bei ZIP nicht.
+- **Rheinland-Pfalz** (25.12.2026, v202): `LASER_LAENDER.rp`, LAZ je km direkt von geobasis-rlp.de (CORS *, UTM 32, Median
+  206 MB, bis 1,2 GB, Server 0,4–1,6 MB/s). Klassen ausgezählt: nur 2 Boden, 20 Objekte. Flurstücke als Geometrie über
+  denselben WFS-Aufbau wie NRW (`flurstueckeWfs`), LoD2 2 km ungepackt (bis 197 MB). Grenzt an NRW: Dieselbe Kachel gibt es
+  in beiden Ländern mit eigener Datei — es zählt das Land in der Mitte der Wahl (`laserMitteLand`, `laserLandFuer`: Größe, Adresse,
+  Speichern), `vorratPruefen` im Worker wirft die andere. Export kennt GK2 (westlich 7,5° O, EPSG 5682/5676). Laden der
+  Gebäude zeigt MB (`gebLadeStand`). Presets ohne Gebäudeklasse bzw. Bäume haben eigene Vorschaubilder (`stilBild`).
 - **Baden-Württemberg als Ersatz** (03.12.2026, so gewünscht): `LASER_LAENDER.bw.ersatz` = [DGM-Art, DOM-Art];
   `laserLaden` zweigt zu `laserErsatzLaden` ab, `laserErsatzDaten` erzeugt die Wolke ohne Worker aus `hoehenWerte`
   (Abstand ≥ 0,5 m, höchstens `LASER_MAX_PUNKTE`, Boden 2 + Oberfläche 20 wo DOM > DGM + 1 m, Normalen aus der
