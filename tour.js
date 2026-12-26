@@ -504,8 +504,8 @@ const HILFE = {
     {
       titel: 'In 3D ansehen',
       text: 'Lädt, entpackt und öffnet die 3D-Ansicht. Dort oben die Presets Realismus, Höhe, Neigung, ' +
-        'Modell, Relief (Schräglicht mit Schatten) und Klassen, darunter Gelände, Färbung, Gebäude, Bäume, Licht und Auflagen einzeln; dazu Messen ' +
-        '(Distanz, Fläche, Höhe), die Limitbox und der Regen.',
+        'Modell, Relief (Schräglicht mit Schatten) und Klassen, darunter Gelände, Färbung, Gebäude, Bäume, Licht und Auflagen einzeln; „Boden freilegen“ unter Punkte ' +
+        'nimmt rechts vom Regler alles über dem Boden weg. Dazu Messen (Distanz, Fläche, Höhe), die Limitbox und der Regen.',
       ziel: () => tourSichtbar('#laserLadenBtn')
     },
     {

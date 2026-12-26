@@ -284,11 +284,14 @@
         <button class="seg-btn parz-knopf" type="button" id="fpBtn" data-ik="tp" aria-controls="fpWahl" aria-expanded="false"
                 title="Lange drücken oder Rechtsklick: welche Punkte">Festpunkte<svg class="ifg-wahl-zeichen" viewBox="0 0 10 9" aria-hidden="true"><path d="M0 1.5h10M0 4.5h10M0 7.5h10"/></svg></button>
       </div>
-      <div class="seg seg-zwei" role="group" aria-label="Straßen, Ortsnamen und Gipfel" style="margin-top:7px">
+      <div class="seg seg-zwei" role="group" aria-label="Straßen, Ortsnamen, Gipfel und Vergleich" style="margin-top:7px">
         <button class="seg-btn" type="button" id="strBtn" data-ik="strasse">Straßen</button>
         <button class="seg-btn" type="button" id="ortBtn" data-ik="schrift">Ortsnamen</button>
         <!-- Gipfel aus OpenStreetMap (OpenFreeMap-Kacheln), mit Name und Höhe -->
         <button class="seg-btn" type="button" id="gipfelBtn" data-ik="gipfel">Gipfel</button>
+        <!-- Regler im Bild: links die Grundkarte, rechts das Relief (oder das Luftbild) -->
+        <button class="seg-btn" type="button" id="vergleichBtn" data-ik="vorhang" aria-pressed="false"
+                title="Luftbild und Relief mit einem Schieberegler vergleichen">Vergleich</button>
       </div>
       <!-- Die beiden Auswahlen klappen unter der ganzen Auflagengruppe auf, nicht
            zwischen ihren Reihen: Dort sahen Straßen und Ortsnamen aus, als gehörten
@@ -337,6 +340,7 @@
       <p class="fine">Ganz nach links heruntergezogen bleibt nur der Bahn- bzw. WMS-Layer stehen.</p>
       <p class="fine"><strong>Farbe</strong> gibt es nur beim Luftbild: Die DOP20 der Länder kommen recht blass, nach rechts werden sie kräftiger, nach links grauer.</p>
       <p class="fine"><strong>Höhenfarben</strong> (lange drücken oder Rechtsklick auf Relief) färbt das Relief nach der Geländehöhe aus dem DGM1 — nur den Ausschnitt, in dem man in der Leiste unten auf „Ausschnitt einfärben“ tippt, ab Zoomstufe 16. Blau ist das Tiefste darin, Rot das Höchste. Das lädt je Kilometer 2–4 MB, danach liegt es im Vorrat.</p>
+      <p class="fine"><strong>Vergleich</strong> legt Luftbild und Relief nebeneinander: Den Regler auf der Karte ziehen, links steht die gewählte Grundkarte, rechts die andere. Nochmal tippen beendet ihn. Nur, wo es ein Relief gibt.</p>
       <p class="fine"><strong>Helligkeit</strong> wirkt auf Luftbild und Relief; etwas dunkler heben sich Parzellen, Bahn-Layer und Pins besser ab.</p>
       <p class="fine"><strong>DB-Netz</strong> zeigt Anlagen aus den Infrastrukturdaten der DB InfraGO:
       Bahnübergänge als Andreaskreuz, Brücken mit Geländern, Tunnel gestrichelt mit Portalen an den

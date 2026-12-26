@@ -3638,7 +3638,7 @@ let dopQuelleZuletzt = '';
 
 async function dopQuelleErneuern() {
   let neu = '';
-  if (prefs.base === 'dop') {
+  if (prefs.base === 'dop' || (vergleich && vergleich.art === 'dop')) {
     const grenzen = await laenderGrenzenHolen().catch(() => null);
     if (!grenzen) return;
     const b = map.getBounds(), s = b.getSouth(), w = b.getWest(), n = b.getNorth(), o = b.getEast();
@@ -4219,7 +4219,100 @@ function grundAnwenden() {
   if (mitGl && !map.hasLayer(glGrund)) glGrund.addTo(map);
   if (!mitGl && map.hasLayer(glGrund)) map.removeLayer(glGrund);
   if (mitGl) { glDeckungSetzen(); glQuellenErneuern(); }
+  if (vergleich) vergleichEbene();
   dopQuelleErneuern();
+}
+
+/* ---------- Vergleich Luftbild | Relief (26.12.2026 gewünscht) ----------
+ * Ein Regler auf der Karte: links die Grundkarte, rechts die andere der beiden als zweite Kachelebene darüber, per
+ * clip-path beschnitten. Sie liegt in der Kachelebene unter den Auflagen — Parzellen und Bahn-Layer bleiben beidseits.
+ * Straßen und Namen zeichnet MapLibre mit dem Grund, die gibt es deshalb nur links. Wird nicht gemerkt. */
+let vergleich = null;          // { art, ebene, el, griff, anteil }
+
+function vergleichEbene() {
+  const v = vergleich, b = prefs.base || 'osm';
+  const art = b === 'relief' ? 'dop' : b === 'dop' ? 'relief' : v.art || 'relief';
+  if (v.art !== art) {
+    if (v.ebene) map.removeLayer(v.ebene);
+    v.art = art;
+    v.ebene = new DopWms({ art, className: `${art}-ebene`, maxZoom: 22, maxNativeZoom: BVV_NATIV[art], zIndex: 2,
+      attribution: art === 'relief' ? RELIEF_QUELLE : '' }).addTo(map);
+  }
+  ordneAuflagen();
+  vergleichSchneiden();
+}
+
+/** Alles links des Reglers wegschneiden. In Koordinaten der Kachelebene, die mit der Karte wandert und sich dreht. */
+function vergleichSchneiden() {
+  const v = vergleich, c = v && v.ebene && v.ebene.getContainer();
+  if (!c) return;
+  const g = map.getSize(), x = v.anteil * g.x;
+  const ecke = (a, b) => { const p = map.containerPointToLayerPoint([a, b]); return `${p.x.toFixed(2)}px ${p.y.toFixed(2)}px`; };
+  c.style.clipPath = `polygon(${ecke(x, -2)}, ${ecke(g.x + 2, -2)}, ${ecke(g.x + 2, g.y + 2)}, ${ecke(x, g.y + 2)})`;
+  v.el.style.left = `${x}px`;
+  v.griff.setAttribute('aria-valuenow', String(Math.round(v.anteil * 100)));
+}
+
+/** Wo die Karte links frei wird: am Rechner rechts neben der Leiste (deren Griff steht an der Kante) */
+const vergleichLinks = () => { const r = $('#leisteGriff').getBoundingClientRect(); return r.width ? r.right : 0; };
+
+function vergleichZiehen(anteil) {
+  const b = map.getSize().x;
+  vergleich.anteil = Math.min(1 - 30 / b, Math.max((vergleichLinks() + 30) / b, anteil));
+  vergleichSchneiden();
+}
+
+const VERGLEICH_EREIGNISSE = 'move zoom rotate resize viewreset moveend zoomend';
+
+function vergleichEnde() {
+  if (!vergleich) return;
+  map.off(VERGLEICH_EREIGNISSE, vergleichSchneiden);
+  if (vergleich.ebene) map.removeLayer(vergleich.ebene);
+  vergleich.el.remove();
+  vergleich = null;
+  dopQuelleErneuern();
+  syncButtons();
+}
+
+async function vergleichUmschalten() {
+  if (vergleich) { vergleichEnde(); return; }
+  // Ohne Relief gäbe es rechts nur Weiß
+  const c = map.getCenter(), grenzen = await laenderGrenzenHolen().catch(() => null);
+  if (vergleich) return;
+  if (grenzen) {
+    const [e, n] = utm32Hin(c.lat, c.lng);
+    if (!RELIEF_LAENDER.some(l => grenzen[l] && landEnthaelt(grenzen[l], e, n))) {
+      toast('Zum Vergleichen fehlt hier das Relief — es gibt es für Bayern, Baden-Württemberg, Tschechien und Österreich.');
+      return;
+    }
+  }
+  const el = document.createElement('div');
+  el.className = 'vorhang';
+  el.innerHTML = `<span class="vorhang-griff" role="slider" tabindex="0" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-label="Vergleich: links die Grundkarte, rechts Relief oder Luftbild"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span>`;
+  const griff = el.firstElementChild;
+  // Die Karte darunter soll vom Griff nichts merken: kein Schieben, kein Merkpunkt, kein Kartentipp
+  for (const t of ['pointerdown', 'mousedown', 'touchstart', 'click', 'dblclick', 'contextmenu']) el.addEventListener(t, ev => ev.stopPropagation());
+  griff.addEventListener('pointerdown', ev => {
+    ev.preventDefault();
+    griff.setPointerCapture(ev.pointerId);
+    const x0 = ev.clientX - vergleich.anteil * map.getSize().x;
+    const zieht = e => { if (vergleich) vergleichZiehen((e.clientX - x0) / map.getSize().x); };
+    griff.addEventListener('pointermove', zieht);
+    for (const t of ['pointerup', 'pointercancel']) griff.addEventListener(t, () => griff.removeEventListener('pointermove', zieht), { once: true });
+  });
+  griff.addEventListener('keydown', ev => {
+    const s = { ArrowLeft: -0.02, ArrowRight: 0.02 }[ev.key];
+    if (!s) return;
+    ev.preventDefault(); ev.stopPropagation();
+    vergleichZiehen(vergleich.anteil + s);
+  });
+  map.getContainer().appendChild(el);
+  vergleich = { art: '', ebene: null, el, griff, anteil: (1 + vergleichLinks() / map.getSize().x) / 2 };
+  map.on(VERGLEICH_EREIGNISSE, vergleichSchneiden);
+  if (prefs.base !== 'dop' && prefs.base !== 'relief') setBase('dop');       // ruft vergleichEbene über grundAnwenden
+  else { vergleichEbene(); dopQuelleErneuern(); syncButtons(); }
+  // Am Handy liegt das Menü über der Karte
+  if (window.innerWidth < 1010) closeSheet();
 }
 
 /** still: beim Start. Dort steht die Karte noch auf der Deutschlandansicht,
@@ -17725,6 +17818,7 @@ function kartenstilAuf(auf = null) {
  *  die Grundkarte unter Einstellungen → Karte (03.12.2026). Knöpfe in box tragen die Kennung in data-…
  *  (feld = Name im dataset), die Kreise .stil-osm/-dark/-dop/-relief. urls sammelt die Blob-Adressen zum
  *  Freigeben, gilt() sagt, ob die Wahl noch zu sehen ist. */
+const RELIEF_LAENDER = ['by', 'bw', 'cz', 'at'];
 function stilVorschau(box, feld, urls, gilt) {
   for (const u of urls.splice(0)) URL.revokeObjectURL(u);
   const c = map.getCenter(), z = Math.max(5, Math.min(17, Math.round(map.getZoom()) - 1));
@@ -17739,7 +17833,7 @@ function stilVorschau(box, feld, urls, gilt) {
   /* Nur, was es an der Kartenmitte gibt (03.12.2026: in Sachsen stand Relief als grauer Kreis da) — nach den
    * Landesgrenzen (laender-grenzen.json; die groben Rahmen reichten für Tschechien bis über Dresden). Sind die
    * Grenzen noch nicht geladen, erst alles, dann wird nachgeräumt. Die gewählte Karte bleibt immer stehen. */
-  const RELIEF_LAENDER = ['by', 'bw', 'cz', 'at'], DE = ['sh', 'hh', 'ni', 'hb', 'nw', 'he', 'rp', 'bw', 'by', 'sl', 'be', 'bb', 'mv', 'sn', 'st', 'th'];
+  const DE = ['sh', 'hh', 'ni', 'hb', 'nw', 'he', 'rp', 'bw', 'by', 'sl', 'be', 'bb', 'mv', 'sn', 'st', 'th'];
   const aufraeumen = g => {
     const [e, n] = utm32Hin(c.lat, c.lng), land = Object.keys(g).find(l => landEnthaelt(g[l], e, n));
     const da = id => id === (prefs.base || 'osm') || (id === 'relief' ? RELIEF_LAENDER.includes(land)
@@ -17931,6 +18025,8 @@ function schnellUmschalten(id) {
 
 function syncButtons() {
   schnellSetzen();
+  const vgl = $('#vergleichBtn');
+  if (vgl) { vgl.classList.toggle('is-on', !!vergleich); vgl.setAttribute('aria-pressed', String(!!vergleich)); }
   document.querySelectorAll('[data-base]').forEach(b =>
     b.classList.toggle('is-on', b.dataset.base === (prefs.base || 'osm')));
   document.querySelectorAll('[data-theme]').forEach(b =>
@@ -18467,6 +18563,7 @@ function bind() {
   on('#strBtn', 'click', () => toggleOverlay('str'));
   on('#ortBtn', 'click', () => toggleOverlay('ort'));
   on('#gipfelBtn', 'click', () => toggleOverlay('gipfel'));
+  on('#vergleichBtn', 'click', vergleichUmschalten);
   on('#radarBtn', 'click', () => toggleOverlay('radar'));
   on('#camBtn', 'click', () => toggleOverlay('cam'));
   radarBinden();

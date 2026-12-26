@@ -112,7 +112,7 @@ const SONNE_GLSL = `
 const PUNKT_VS = `
   attribute vec3 farbe, normale;
   attribute float klasse;
-  uniform float groesse, skala, masken[32], bodenMaske[32], licht, ortho, orthoSkala, maxPx, bodenAus;
+  uniform float groesse, skala, masken[32], bodenMaske[32], licht, ortho, orthoSkala, maxPx, bodenAus, vorhang, vorhangAlle;
   uniform vec3 lichtRichtung;
   uniform int boxModus;
   uniform vec3 boxMitte, boxHalb;
@@ -139,9 +139,16 @@ const PUNKT_VS = `
         vFarbe = mix(vFarbe, katFarbe, min(1.0, textureLod(katTex, kuv, katLod).a * katStark));
     }
     // Ausgeblendete Klasse: hinter die ferne Ebene, wird nicht gezeichnet
-    if (masken[int(klasse) & 31] < 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    // Darstellung „Gelände“: den Boden zeigt die Fläche, seine Punkte fallen weg
     int kl = int(klasse);
+    /* Vorhang (vorhangSetzen, 0 = aus): rechts davon nur Boden. Ist über dem Boden sonst gar nichts an (Preset
+     * „Relief“), zeigt er links trotzdem alles — außer Rauschen (7, 18). */
+    bool rechts = vorhang > 0.0 && gl_Position.x / gl_Position.w * 0.5 + 0.5 > vorhang;
+    bool ueberBoden = bodenMaske[kl & 31] < 0.5;
+    bool trotzdem = vorhangAlle > 0.5 && ueberBoden && kl != 7 && kl != 18;
+    // Bei „Weiß“ und „Neigung“ (vorhangAlle 2) hätten sie keine brauchbare Farbe: Bewuchs grün, Gebäude hell
+    if (trotzdem && vorhangAlle > 1.5) vFarbe = (kl == 6 ? vec3(0.86, 0.88, 0.92) : vec3(0.53, 0.62, 0.48)) * (0.72 + 0.28 * hell);
+    if ((masken[kl & 31] < 0.5 && !trotzdem) || (rechts && ueberBoden)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    // Darstellung „Gelände“: den Boden zeigt die Fläche, seine Punkte fallen weg
     if (bodenAus > 0.5 && bodenMaske[kl & 31] > 0.5) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     // Limitbox: 1 nur innen zeigen, 2 nur außen
     if (boxModus > 0) {
@@ -373,7 +380,7 @@ const GEB_FS = `
   uniform vec3 boxMitte, boxHalb;
   uniform vec2 boxRot;
   uniform sampler2D umrissTex;
-  uniform float umrissAn, umrissSeite, kante, licht, schZelle;
+  uniform float umrissAn, umrissSeite, kante, licht, schZelle, vorhangPx;
   uniform vec3 lichtRichtung;
   varying float vHell;
   varying vec3 vLokal;
@@ -385,6 +392,8 @@ const GEB_FS = `
   #endif
   float linear(float d) { return ortho > 0.5 ? nah + d * (fern - nah) : nah * fern / (fern - d * (fern - nah)); }
   void main() {
+    // Vorhang: Gebäude und Bäume nur links davon (Sockel und Linien haben vorhangPx 0)
+    if (vorhangPx > 0.0 && gl_FragCoord.x > vorhangPx) discard;
     // Limitbox wie bei den Punkten (laser.js, boxZeichnen)
     if (boxModus > 0) {
       vec3 q = vLokal - boxMitte;
@@ -679,6 +688,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         <summary><svg class="sec-ikon" viewBox="0 0 24 24" aria-hidden="true"><circle class="voll" cx="6" cy="8" r="1.6"/><circle class="voll" cx="12" cy="6" r="1.6"/><circle class="voll" cx="18" cy="9" r="1.6"/><circle class="voll" cx="8" cy="14" r="1.6"/><circle class="voll" cx="15" cy="15" r="1.6"/><circle class="voll" cx="11" cy="19.5" r="1.6"/></svg><h2>Punkte</h2></summary>
         <div class="lz-klassen">
           <button type="button" class="seg-btn lz-klasse" data-effekt="kugeln" data-ik="kugeln" aria-pressed="false" title="Punkte als kleine Kugeln mit Tiefe statt flacher Scheiben"><span class="lz-name">Kugeln</span></button>
+          <button type="button" class="seg-btn lz-klasse lz-vorhang-knopf" data-ik="vorhang" aria-pressed="false" hidden title="Schieberegler im Bild: links davon alles, rechts nur der Boden"><span class="lz-name">Boden frei&shy;legen</span></button>
         </div>
         <p class="pal-label lz-klassen-titel">Klassen</p>
         <div class="lz-klassen lz-klassenliste lz-klassen-titel"></div>
@@ -797,6 +807,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
         <button type="button" class="lz-fertig maps">Fertig</button>
       </div>
     </div>
+    <div class="vorhang lz-vorhang" hidden><span class="vorhang-griff" role="slider" tabindex="0" aria-orientation="horizontal" aria-valuemin="0" aria-valuemax="100" aria-label="Boden freilegen: rechts vom Regler nur der Boden"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7l-5 5 5 5M15 7l5 5-5 5"/></svg></span></div>
     <div class="lz-marken"></div>
     <!-- Am Handy stehen Start/Pause, Von vorn, Beenden hier unten (anordnen), nicht in der Tafel.
          Nach .lz-marken: davor hängt anordnen die Messleiste ein, und die verdrängt diese Leiste per CSS -->
@@ -896,6 +907,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   geo.setAttribute('normale', new THREE.BufferAttribute(normalenDa, 3, true));
   geo.computeBoundingSphere();
   const masken = new Array(32).fill(1);
+  let vorhang = 0;          // „Boden freilegen“ (vorhangSetzen)
   // Schlagschatten (SONNE_GLSL), gefüllt in schattenRechnen; ohne Bodenraster bleibt er aus
   const schLeer = new THREE.DataTexture(new Uint8Array(4), 1, 1);
   schLeer.needsUpdate = true;
@@ -905,7 +917,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     uniforms: { ...schU, groesse: { value: 0.25 }, skala: { value: 1 }, masken: { value: masken }, licht: { value: 0.5 },
       // Was Boden ist, sagt das Land (info.boden) — NRW hat die Klasse 26 statt 23 und 24
       bodenMaske: { value: Array.from({ length: 32 }, (_, k) => (BODEN.has(k) ? 1 : 0)) },
-      ortho: { value: 0 }, orthoSkala: { value: 1 }, maxPx: { value: 24 }, bodenAus: { value: 0 },
+      ortho: { value: 0 }, orthoSkala: { value: 1 }, maxPx: { value: 24 }, bodenAus: { value: 0 }, vorhang: { value: 0 }, vorhangAlle: { value: 0 },
       boxModus: { value: 0 }, boxMitte: { value: new THREE.Vector3() }, boxHalb: { value: new THREE.Vector3(1, 1, 1) }, boxRot: { value: new THREE.Vector2(1, 0) },
       lichtRichtung: { value: new THREE.Vector3(-0.5, 0.5, Math.SQRT1_2) },
       katTex: { value: null }, katAn: { value: 0 }, katSeite: { value: info.seite }, katLod: { value: 0 }, katStark: { value: 1 },
@@ -966,17 +978,19 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     umrissU.tex.value = t;
     umrissU.an.value = 1;
   }
-  const schZelle = { value: 1 };
+  const schZelle = { value: 1 }, vorhangPx = { value: 0 };
   const gebUniforms = () => ({ tiefe: edl.uniforms.tiefe, nah: edl.uniforms.nah, fern: edl.uniforms.fern,
     ortho: edl.uniforms.ortho, lichtRichtung: material.uniforms.lichtRichtung, licht: material.uniforms.licht, ...schU, schZelle,
     boxModus: material.uniforms.boxModus, boxMitte: material.uniforms.boxMitte, boxHalb: material.uniforms.boxHalb, boxRot: material.uniforms.boxRot,
-    umrissTex: umrissU.tex, umrissAn: umrissU.an, umrissSeite: umrissU.seite });
+    umrissTex: umrissU.tex, umrissAn: umrissU.an, umrissSeite: umrissU.seite,
+    // Ausdrücklich 0: Die Materialien teilen sich ein Programm, ohne Wert gälte der des zuletzt gezeichneten
+    vorhangPx: { value: 0 } });
   const gebFlaecheMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, transparent: true,
     side: THREE.DoubleSide, depthWrite: true,
-    uniforms: { ...gebUniforms(), kante: { value: 0 }, deckung: { value: 0.5 }, farbe: { value: new THREE.Color(0.86, 0.88, 0.92) },
+    uniforms: { ...gebUniforms(), vorhangPx, kante: { value: 0 }, deckung: { value: 0.5 }, farbe: { value: new THREE.Color(0.86, 0.88, 0.92) },
       halbSeite: { value: info.seite / 2 }, bild: { value: null } } });
   const gebKanteMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, transparent: true,
-    uniforms: { ...gebUniforms(), kante: { value: 1 }, deckung: { value: 0.9 }, farbe: { value: new THREE.Color(1, 1, 1) } } });
+    uniforms: { ...gebUniforms(), vorhangPx, kante: { value: 1 }, deckung: { value: 0.9 }, farbe: { value: new THREE.Color(1, 1, 1) } } });
   /* Dieselben Gebäude deckend im Bild der Punkte (IM_ZIEL, nur mit Dach im Luftbild): teilt sich die
    * Uniforms mit gebFlaecheMat, ohne den Sampler der Tiefe. */
   const gebZielMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, side: THREE.DoubleSide,
@@ -1173,7 +1187,8 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   function schattenRechnen() {
     if (!schGrund) schGrundBauen();
     const gebDa = !!(geb && geb.gruppe.visible), baumDa = !!(baeume && baeume.gruppe.visible);
-    const wirft = masken.map((an, k) => !BODEN.has(k) && (!!an || (gebDa && k === 6) || (baumDa && BAUM_KLASSEN.has(k))));
+    // Mit Vorhang wirft nur das Gelände: rechts lägen sonst Schatten von Bäumen, die dort weg sind
+    const wirft = masken.map((an, k) => !vorhang && !BODEN.has(k) && (!!an || (gebDa && k === 6) || (baumDa && BAUM_KLASSEN.has(k))));
     const fuer = wirft.map(Number).join('');
     if (fuer !== schObenFuer) { schOben = schObenBauen(wirft); schObenFuer = fuer; schAlt = true; }
     if (!schAlt) return;
@@ -1822,16 +1837,19 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   let dachBild = false, dachTextur = null;
   /* Aussehen der Gebäude (19.11.2026 als Wahl, vorher versteckt im Preset „Modell“):
    * Glas = grau, halb durchsichtig; Weiß = deckend wie ein Architekturmodell; Luftbild = Dächer im DOP20. */
-  let gebArt = 'glas';
+  let gebArt = 'glas', dachWunsch = 'glas';
   async function dachSetzen(art) {
     if (art === 'grau') art = 'glas';            // gemerkt vor dem 19.11.2026
+    dachWunsch = art;
     const knoepfe = wurzel.querySelectorAll('[data-dach]');
     if (art === 'luftbild' && !luftbildFlaeche) {
       const b = $('[data-dach="luftbild"]');
       if (luftbild && !luftbildLaeuft) luftbild = null;       // schon geholt, aber ohne Bild
       const ok = await luftbildLaden(b);
       b.textContent = 'Luftbild';
-      if (!ok || !luftbildFlaeche || !laeuft) return;
+      // Inzwischen etwas anderes gewählt (gleich nach dem Öffnen „Modell“): das spät gekommene Luftbild gilt nicht mehr
+      if (dachWunsch !== art) return;
+      if (!ok || !luftbildFlaeche || !laeuft) { dachWunsch = gebArt; return; }
     }
     gebArt = art;
     const weiss = art === 'weiss';
@@ -1916,9 +1934,9 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   let baeume = null, baeumeLaden = false;
   const baumKnopf = $('.lz-baeume');
   const baumMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, depthWrite: true, side: THREE.DoubleSide,
-    uniforms: { ...gebUniforms(), kante: { value: 0 }, deckung: { value: 1 }, farbe: { value: shaderFarbe(BAUM_FARBE) } } });
+    uniforms: { ...gebUniforms(), vorhangPx, kante: { value: 0 }, deckung: { value: 1 }, farbe: { value: shaderFarbe(BAUM_FARBE) } } });
   const stammMat = new THREE.ShaderMaterial({ vertexShader: GEB_VS, fragmentShader: GEB_FS, depthWrite: true, side: THREE.DoubleSide,
-    uniforms: { ...gebUniforms(), kante: { value: 0 }, deckung: { value: 1 }, farbe: { value: shaderFarbe(STAMM_FARBE) } } });
+    uniforms: { ...gebUniforms(), vorhangPx, kante: { value: 0 }, deckung: { value: 1 }, farbe: { value: shaderFarbe(STAMM_FARBE) } } });
   function baeumeFinden(amtlich = null) {
     // Boden je 2-m-Zelle (Mittel), Lücken unter dichtem Bewuchs von den Nachbarn gefüllt
     const GZ = 2, gb = Math.ceil(info.seite / GZ) + 1, gs = new Float32Array(gb * gb), gn = new Uint16Array(gb * gb);
@@ -3637,6 +3655,57 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     neu = true;
   }));
 
+  /* ---------- Vorhang „Boden freilegen“ (26.12.2026 gewünscht, nach einem Reel) ----------
+   * Senkrechte Linie im Bild zum Ziehen: links alles, rechts nur der Boden — Punkte über PUNKT_VS (vorhang),
+   * Gebäude und Bäume über GEB_FS (vorhangPx). vorhang ist der Anteil der Bildbreite, 0 = aus; nicht gemerkt. */
+  const vorhangEl = $('.lz-vorhang'), vorhangKnopf = $('.lz-vorhang-knopf'), vorhangGriff = vorhangEl.querySelector('.vorhang-griff');
+  const klassenOben = d.klassen.map(([k]) => k).filter(k => !BODEN.has(k) && k !== 7 && k !== 18);
+  vorhangKnopf.hidden = !klassenOben.length || !d.klassen.some(([k]) => BODEN.has(k));
+  breitSetzen();          // „Kugeln“ steht jetzt nicht mehr allein in der Reihe
+  function vorhangSetzen(anteil) {
+    const w = wurzel.clientWidth || 1, rand = 30 / w;
+    schAlt = schAlt || !vorhang !== !anteil;
+    // Nicht unter die Leiste links und nicht aus dem Bild
+    vorhang = anteil ? Math.min(1 - rand, Math.max(freiLinks() / w + rand, anteil)) : 0;
+    vorhangEl.hidden = !vorhang;
+    vorhangEl.style.left = `${vorhang * 100}%`;
+    vorhangGriff.setAttribute('aria-valuenow', String(Math.round(vorhang * 100)));
+    vorhangKnopf.classList.toggle('is-on', !!vorhang);
+    vorhangKnopf.setAttribute('aria-pressed', String(!!vorhang));
+    material.uniforms.vorhang.value = vorhang;
+    vorhangPx.value = vorhang * renderer.getDrawingBufferSize(new THREE.Vector2()).x;
+    neu = true;
+  }
+  /** Über dem Boden sonst nichts an? Dann zeigt der Vorhang links trotzdem alles (je Bild gefragt, bild()). */
+  const vorhangAlles = () => !!vorhang && !klassenOben.some(k => masken[k & 31])
+    && !(geb && geb.gruppe.visible) && !(baeume && baeume.gruppe.visible);
+  /** Punkt i im Bild bei x (−1 … 1) zu sehen? Fürs Antippen */
+  const punktZeigt = (k, x) => {
+    if (BODEN.has(k)) return !!masken[k & 31];
+    if (vorhang && (x + 1) / 2 > vorhang) return false;
+    return !!masken[k & 31] || (material.uniforms.vorhangAlle.value > 0 && k !== 7 && k !== 18);
+  };
+  vorhangKnopf.addEventListener('click', () => {
+    const w = wurzel.clientWidth || 1;
+    vorhangSetzen(vorhang ? 0 : (w + freiLinks()) / 2 / w);
+    // Am Handy liegt die Tafel über dem Bild
+    if (vorhang && !desktop.matches && !tafel.hidden) einst.click();
+  });
+  vorhangGriff.addEventListener('pointerdown', ev => {
+    ev.preventDefault(); ev.stopPropagation();
+    vorhangGriff.setPointerCapture(ev.pointerId);
+    const x0 = ev.clientX - vorhang * wurzel.clientWidth;
+    const zieht = e => vorhangSetzen(Math.max(1e-3, (e.clientX - x0) / wurzel.clientWidth));
+    vorhangGriff.addEventListener('pointermove', zieht);
+    for (const t of ['pointerup', 'pointercancel']) vorhangGriff.addEventListener(t, () => vorhangGriff.removeEventListener('pointermove', zieht), { once: true });
+  });
+  vorhangGriff.addEventListener('keydown', ev => {
+    const s = { ArrowLeft: -0.02, ArrowRight: 0.02 }[ev.key];
+    if (!s) return;
+    ev.preventDefault(); ev.stopPropagation();       // sonst schiebt OrbitControls das Bild
+    vorhangSetzen(Math.max(1e-3, vorhang + s));
+  });
+
   const richtRegler = $('.lz-sonne-richt'), hochRegler = $('.lz-sonne-hoch');
   const sonneZeigen = () => {
     sonneRicht = Number(richtRegler.value); sonneHoch = Number(hochRegler.value);
@@ -3727,7 +3796,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     const bodenWeg = gelaende && gelaende.visible;
     const aufFlaeche = gelaendeAn(x, y);
     for (let i = 0; i < n; i++) {
-      if (!masken[d.klasse[i] & 31]) continue;
+      if (!punktZeigt(d.klasse[i], x)) continue;
       if (bodenWeg && BODEN.has(d.klasse[i])) continue;
       if (box.an && !boxZeigt(d.xyz[3 * i], d.xyz[3 * i + 1], d.xyz[3 * i + 2])) continue;
       const a = d.xyz[3 * i], b = d.xyz[3 * i + 1], c = d.xyz[3 * i + 2] * ueber;
@@ -4852,6 +4921,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     edl.uniforms.pr.value = pr;
     material.uniforms.skala.value = h * pr / (2 * Math.tan(perspektive.fov * Math.PI / 360));
     material.uniforms.maxPx.value = 24 * pr;
+    if (vorhang) vorhangSetzen(vorhang);
     neu = true;
   }
   const beobachter = new ResizeObserver(groesseSetzen);
@@ -4897,6 +4967,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
     }
     if (!neu) return;
     neu = false;
+    material.uniforms.vorhangAlle.value = !vorhangAlles() ? 0 : faerbung === 'weiss' || faerbung === 'neigung' ? 2 : 1;
     if (effekte.schlag) schattenRechnen();
     tiefeAnpassen();
     nordSetzen();
@@ -5310,7 +5381,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
       if (info.gebaeude) {
         const gebAn = geb ? geb.gruppe.visible : gebLaeuft;
         if (g.geb !== gebAn) klick(gebKnopf);
-        if (g.geb && g.dach && g.dach !== gebArt && (g.dach !== 'luftbild' || info.luftbild)) dachSetzen(g.dach);
+        if (g.geb && g.dach && g.dach !== dachWunsch && (g.dach !== 'luftbild' || info.luftbild)) dachSetzen(g.dach);
       }
       if (!sockelKnopf.hidden && !!g.sockel !== !!(sockel && sockel.visible)) sockelSetzen(!!g.sockel);
       if (baumKnopf && !baumKnopf.hidden && !!g.baeume !== !!(baeume && baeume.gruppe.visible)) baeumeZeigen(!!g.baeume);
@@ -5334,7 +5405,7 @@ export function laserAnsicht(d, info, { beimSchliessen } = {}) {
   stilKnoepfe.forEach(b => b.addEventListener('click', () => stilAnwenden(b.dataset.stil)));
   // Wer danach selbst etwas verstellt, ist nicht mehr in diesem Stil
   const stilVerlassen = ev => {
-    if (stilWendet || !stilAktiv || ev.target.closest('.lz-stil, summary')) return;
+    if (stilWendet || !stilAktiv || ev.target.closest('.lz-stil, .lz-vorhang-knopf, summary')) return;
     if (!ev.target.closest('button, input')) return;
     stilMarkieren(null);
   };

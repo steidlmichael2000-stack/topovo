@@ -958,6 +958,13 @@ und Messwerte in der README (*Laserpunkte in 3D*).
   NHN-Höhe als Bessel-Ellipsoidhöhe und rechnet DB_REF → WGS84. `dbrefEllAufschlag` (app.js) gibt den Aufschlag je Punkt,
   `kmlBauen` zieht ihn je Datei ab, wenn der Median Höhe − Aufschlag − Laserboden innerhalb ±3 m liegt (Hinweis im Viewer).
   Echte ETRS89-Ellipsoidhöhen (+ Geoid ~48 m) erkennt das nicht.
+- **Vorhang** (v203, 26.12.2026, nach einem Reel): Senkrechter Regler im Bild (`.vorhang` in style.css), nichts davon wird gemerkt.
+  „Boden freilegen“ (`vorhangSetzen` in laser.js, Knopf unter Punkte): links alles, rechts nur der Boden — Punkte über `vorhang` in
+  `PUNKT_VS`, Gebäude und Bäume über `vorhangPx` in `GEB_FS`. Alle `GEB_FS`-Materialien brauchen `vorhangPx` ausdrücklich (sie teilen
+  sich ein Programm, sonst gilt der Wert des zuletzt gezeichneten). Ist über dem Boden nichts an (Relief, Neigung), zeigt er links
+  trotzdem alles (`vorhangAlle`), Bewuchs grün. Solange er an ist, wirft nur das Gelände Schlagschatten.
+  „Vergleich“ (`vergleichUmschalten` in app.js, Menü Karte): zweite `DopWms`-Ebene über der Grundkarte, per clip-path beschnitten;
+  Straßen und Namen (MapLibre) gibt es dabei nur links.
 - **Schlagschatten und Preset Relief** (v201, 25.12.2026): `SONNE_GLSL` + `schattenRechnen()` in laser.js. Ein Durchgang über das
   Bodenraster je Sonnenstand (20–70 ms bei 1,4 Mio. Zellen am PC), Textur mit Schattentiefe am Boden und Obergrenze des Schattens —
   damit gilt sie auch für Punkte, Bäume und Häuser. Werfer: Boden und was zu sehen ist; Leitungen/Einzelpunkte nicht.
